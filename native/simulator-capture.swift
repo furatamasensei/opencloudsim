@@ -195,6 +195,9 @@ while i < args.count {
   i += 1
 }
 
+// Without any CoreGraphics call first, creating an SCContentFilter aborts with CGS_REQUIRE_INIT.
+_ = CGMainDisplayID()
+
 var keepStream: SCStream?
 var keepEncoder: FrameEncoder?
 
