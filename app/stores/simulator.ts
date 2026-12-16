@@ -77,6 +77,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let lastDecodedAt = 0;
   let drawnFrames = 0;
   let currentVideoFps = 15;
+  let rttBaseline = 0;
   let nextInputId = 1;
   let lastInputCid = 0;
   let fastAckStreak = 0;
@@ -365,12 +366,18 @@ export const useSimulatorStore = defineStore('simulator', () => {
           if (input && input.readyState === WebSocket.OPEN) input.send(JSON.stringify({ type: 'video-fps', fps }));
           console.info('[ocs:video] adapting fps ->', fps);
         };
-        if (roundtrip > 1400 && currentVideoFps > 4) requestFps(4);
-        else if (roundtrip > 800 && currentVideoFps > 8) requestFps(8);
-        else if (roundtrip > 0 && roundtrip < 500 && currentVideoFps < 15) {
-          if (++fastAckStreak >= 6) requestFps(15);
-        } else if (roundtrip >= 500) {
-          fastAckStreak = 0;
+        if (roundtrip > 0) {
+          if (rttBaseline === 0 || roundtrip < rttBaseline) rttBaseline = roundtrip;
+          const slow = Math.max(700, rttBaseline * 2.5);
+          const verySlow = Math.max(1400, rttBaseline * 4);
+          const fast = Math.max(500, rttBaseline * 1.5);
+          if (roundtrip > verySlow && currentVideoFps > 4) requestFps(4);
+          else if (roundtrip > slow && currentVideoFps > 8) requestFps(8);
+          else if (roundtrip < fast && currentVideoFps < 15) {
+            if (++fastAckStreak >= 6) requestFps(15);
+          } else if (roundtrip >= fast) {
+            fastAckStreak = 0;
+          }
         }
       } else if (msg.type === 'video-produced') {
         console.info('[ocs:video] produced', `fps=${String(msg.fps)}`, `kb/s=${String(msg.kbps)}`, `peak=${String(msg.peak)}/s`, `idle=${String(msg.zeros)}s`);

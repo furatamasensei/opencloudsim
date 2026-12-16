@@ -436,6 +436,8 @@ export class SimulatorManager {
       this.broadcast({ type: 'video-produced', fps: Math.round(aus / recent.length), kbps, peak, zeros });
       stats.bytes = 0;
     }, 5000);
+    // Static screens repeat identical JPEG frames: skip them so idle video costs no bandwidth.
+    let lastJpegHash = '';
     let streamer: IdbVideoStreamer;
     streamer = new IdbVideoStreamer(
       idb,
@@ -449,6 +451,9 @@ export class SimulatorManager {
         onJpeg: (jpeg) => {
           if (this.video !== streamer) return;
           this.videoActive = true;
+          const hash = createHash('sha1').update(jpeg).digest('hex');
+          if (hash === lastJpegHash) return;
+          lastJpegHash = hash;
           const out = new Uint8Array(jpeg.length + 1);
           out[0] = 2;
           out.set(jpeg, 1);
