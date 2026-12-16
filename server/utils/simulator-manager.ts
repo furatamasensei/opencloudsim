@@ -104,6 +104,7 @@ export class SimulatorManager {
   private video: IdbVideoStreamer | null = null;
   private videoActive = false;
   private videoStatsTimer: ReturnType<typeof setInterval> | null = null;
+  private videoBucketTimer: ReturnType<typeof setInterval> | null = null;
   private readonly subscribers = new Set<SimulatorSubscriber>();
   private readonly opts: ManagerOptions;
   private readonly frameIntervalMs: number;
@@ -383,11 +384,22 @@ export class SimulatorManager {
     const sim = this.sim;
     const idb = sim?.idbExecutable;
     if (!sim || !idb || process.env.IOS_VIDEO === '0') return;
-    const stats = { aus: 0, bytes: 0 };
+    // Per-second buckets tell a busy encoder apart from a buffering transport.
+    const stats = { current: 0, bytes: 0, buckets: [] as number[] };
+    this.videoBucketTimer = setInterval(() => {
+      stats.buckets.push(stats.current);
+      stats.current = 0;
+      if (stats.buckets.length > 10) stats.buckets.shift();
+    }, 1000);
     this.videoStatsTimer = setInterval(() => {
-      if (!stats.aus) return;
-      this.log(`video ${(stats.aus / 5).toFixed(1)} fps, ${Math.round(stats.bytes / 5 / 1024)} KB/s`);
-      stats.aus = 0;
+      const recent = stats.buckets.slice(-5);
+      const aus = recent.reduce((a, b) => a + b, 0);
+      if (!aus) return;
+      const peak = Math.max(...recent);
+      const zeros = recent.filter((n) => n === 0).length;
+      const kbps = Math.round(stats.bytes / recent.length / 1024);
+      this.log(`video ${(aus / recent.length).toFixed(1)} fps, ${kbps} KB/s, peak ${peak}/s, idle ${zeros}s`);
+      this.broadcast({ type: 'video-produced', fps: Math.round(aus / recent.length), kbps, peak, zeros });
       stats.bytes = 0;
     }, 5000);
     let streamer: IdbVideoStreamer;
@@ -407,7 +419,7 @@ export class SimulatorManager {
           out[0] = 1;
           out[1] = unit.key ? 1 : 0;
           out.set(unit.data, 2);
-          stats.aus++;
+          stats.current++;
           stats.bytes += out.length;
           this.broadcast(out);
         },
@@ -437,6 +449,10 @@ export class SimulatorManager {
     if (this.videoStatsTimer) {
       clearInterval(this.videoStatsTimer);
       this.videoStatsTimer = null;
+    }
+    if (this.videoBucketTimer) {
+      clearInterval(this.videoBucketTimer);
+      this.videoBucketTimer = null;
     }
     const current = this.video;
     this.video = null;

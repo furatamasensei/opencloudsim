@@ -270,6 +270,8 @@ export const useSimulatorStore = defineStore('simulator', () => {
       else if (msg.type === 'input-ack') {
         const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
         console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
+      } else if (msg.type === 'video-produced') {
+        console.info('[ocs:video] produced', `fps=${String(msg.fps)}`, `kb/s=${String(msg.kbps)}`, `peak=${String(msg.peak)}/s`, `idle=${String(msg.zeros)}s`);
       } else if (msg.type === 'video-stats') {
         console.info('[ocs:video] transport', `out=${String(msg.kbpsOut)}KB/s`, `buffer=${String(msg.bufferKb)}KB`, `drawn=${drawnFrames}`);
         drawnFrames = 0;
