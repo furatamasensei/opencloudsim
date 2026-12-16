@@ -78,7 +78,7 @@ bun run check      # both
 | --- | --- | --- |
 | `PORT` | `3000` | Nuxt/Nitro server port |
 | `IOS_SIM_DEVICE` | first available iPhone | Simulator name or UDID |
-| `IOS_BOOT_TIMEOUT_MS` | `240000` | `simctl bootstatus` timeout |
+| `IOS_BOOT_TIMEOUT_MS` | `360000` | `simctl bootstatus` timeout |
 
 ## Limits / untested
 

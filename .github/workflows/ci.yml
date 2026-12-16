@@ -30,7 +30,7 @@ jobs:
     # Pinned to macos-15: macos-26 arm64 has an intermittent simctl screenshot
     # "Timeout waiting for screen surfaces" bug (actions/runner-images#13830).
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -42,4 +42,6 @@ jobs:
           xcodebuild -version
           xcrun simctl list runtimes
       - name: Boot a real iOS Simulator and capture a frame
+        env:
+          IOS_BOOT_TIMEOUT_MS: '420000'
         run: bun run test:ios

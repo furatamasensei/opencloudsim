@@ -217,7 +217,8 @@ export class IosSimulator {
     opts: SimctlRuntimeOptions = {},
   ) {
     this.run = opts.run ?? exec;
-    this.bootTimeoutMs = opts.bootTimeoutMs ?? Number(process.env.IOS_BOOT_TIMEOUT_MS ?? 240_000);
+    // Cold first boots on CI runners can take several minutes.
+    this.bootTimeoutMs = opts.bootTimeoutMs ?? Number(process.env.IOS_BOOT_TIMEOUT_MS ?? 360_000);
     this.idbPath = opts.idbPath !== undefined ? opts.idbPath : findExecutable('idb');
   }
 

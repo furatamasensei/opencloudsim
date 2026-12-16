@@ -8,8 +8,8 @@ async function main(): Promise<void> {
     const result = await new Promise<{ device: string; width: number; height: number; bytes: number }>(
       (resolve, reject) => {
         const timer = setTimeout(
-          () => reject(new Error('Timed out after 180s waiting for the simulator frame')),
-          180_000,
+          () => reject(new Error('Timed out after 480s waiting for the simulator frame')),
+          480_000,
         );
         let deviceLabel = 'unknown';
         let firstFrame = false;
