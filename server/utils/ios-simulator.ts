@@ -306,7 +306,19 @@ export class IosSimulator {
     );
   }
 
+  /** Milliseconds the most recent screenshot took; 0 until one completes. */
+  lastCaptureMs = 0;
+
   async capture(): Promise<Frame | null> {
+    const startedAt = Date.now();
+    try {
+      return await this.captureOnce();
+    } finally {
+      this.lastCaptureMs = Date.now() - startedAt;
+    }
+  }
+
+  private async captureOnce(): Promise<Frame | null> {
     const dir = join(tmpdir(), 'opencloudsim');
     await mkdir(dir, { recursive: true });
     const id = randomUUID();
