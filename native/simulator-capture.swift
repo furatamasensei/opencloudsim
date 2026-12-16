@@ -6,13 +6,11 @@ import CoreVideo
 import CoreGraphics
 
 func logErr(_ s: String) {
-  FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
+  try? FileHandle.standardError.write(contentsOf: Data((s + "\n").utf8))
 }
 
 func writeOut(_ data: Data) {
-  data.withUnsafeBytes { (ptr: UnsafeRawBufferPointer) in
-    _ = FileHandle.standardOutput.write(ptr)
-  }
+  try? FileHandle.standardOutput.write(contentsOf: data)
 }
 
 func parameterSet(_ fd: CMFormatDescription, _ index: Int) -> Data? {
@@ -47,8 +45,8 @@ final class FrameEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         guard status == noErr, let refcon = refcon, let sb = sampleBuffer else { return }
         Unmanaged<FrameEncoder>.fromOpaque(refcon).takeUnretainedValue().handle(sb)
       },
-      sourceFrameRefCon: Unmanaged.passUnretained(self).toOpaque(),
-      sessionOut: &s)
+      refcon: Unmanaged.passUnretained(self).toOpaque(),
+      compressionSessionOut: &s)
     guard status == noErr, let session = s else {
       logErr("VTCompressionSessionCreate failed: \(status)")
       exit(3)
@@ -135,8 +133,8 @@ final class FrameEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     if out.isEmpty { return }
     // Length-prefixed access unit: lets the server forward each frame without waiting for the next one.
     var framed = Data()
-    let length = UInt32(out.count).bigEndian
-    withUnsafeBytes(of: &length) { framed.append(contentsOf: $0) }
+    var prefix = UInt32(out.count).bigEndian
+    withUnsafeBytes(of: &prefix) { framed.append(contentsOf: $0) }
     framed.append(out)
     writeOut(framed)
   }
@@ -151,7 +149,7 @@ final class FrameEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     guard outputType == .screen, sampleBuffer.isValid, let session = session else { return }
     guard let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
     let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-    VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: pts, duration: .invalid, frameProperties: nil, sourceFrameRefCon: nil, infoFlagsOut: nil)
+    VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: pts, duration: .invalid, frameProperties: nil, sourceFrameRefcon: nil, infoFlagsOut: nil)
   }
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {
