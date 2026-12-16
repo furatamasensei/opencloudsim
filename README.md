@@ -125,6 +125,9 @@ bun run node:mac          # dist/opencloudsim-node-darwin-arm64
 Endpoints: `/ws` (state + video + input), `/ws-input`, `/api/health`, `/api/simulator`,
 `/api/simulator/start`, `/api/simulator/stats`.
 
+`bun run node:mac` bundles `node/main.ts`, obfuscates the bundle with `javascript-obfuscator`, then compiles the
+binary with `bun build --compile` (so the shipped node binary does not carry readable source).
+
 To hand it to someone who just wants to double-click: run `bash scripts/package-node-macos.sh` on a Mac
 (it builds `dist/opencloudsim-node-<arch>.dmg` containing the binary plus `OpenCloudSim Node.command`,
 which opens Terminal and runs the node with live logs). First launch needs right-click -> Open once.

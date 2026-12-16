@@ -13,8 +13,8 @@
     "check": "nuxt typecheck && bun test",
     "postinstall": "nuxt prepare",
     "test:ios": "bun run scripts/ios-smoke.ts",
-    "node:mac": "bun build --compile --target=bun-darwin-arm64 node/main.ts --outfile dist/opencloudsim-node-darwin-arm64",
-    "node:mac-x64": "bun build --compile --target=bun-darwin-x64 node/main.ts --outfile dist/opencloudsim-node-darwin-x64"
+    "node:mac": "node scripts/build-node.mjs darwin-arm64",
+    "node:mac-x64": "node scripts/build-node.mjs darwin-x64"
   },
   "dependencies": {
     "@pinia/nuxt": "^1.0.3",
@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "javascript-obfuscator": "^5.12.0",
     "typescript": "^5.9.3",
     "vue-tsc": "^3.4.2"
   }
