@@ -285,15 +285,17 @@ export class IosSimulator {
     // Simulator.app owns the host display: without it a freshly booted device can keep
     // `simctl io screenshot` waiting for screen surfaces until it times out.
     await this.run(['open', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', this.device.udid], 15_000);
+    // Warm the input worker up in parallel with the first capture: the first tap used to wait
+    // for Python to connect while the CPU was already busy encoding video.
+    const warming = this.ensureWorker().catch(() => null);
     // The first frame can lag bootstatus by a minute on a cold CI runner, so keep retrying
     // until the budget runs out instead of giving up after a few attempts.
     const deadline = Date.now() + this.firstFrameTimeoutMs;
     for (let attempt = 1; ; attempt++) {
       const first = await this.capture();
       if (first) {
+        await Promise.race([warming, delay(8_000)]);
         this.running = true;
-        // Warm up the persistent input worker while the first frame travels to the browser.
-        void this.ensureWorker().catch(() => {});
         return first;
       }
       if (Date.now() >= deadline) break;
