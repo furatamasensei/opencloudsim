@@ -159,7 +159,8 @@ export function parseSimctlDevices(raw: string): SimDevice[] {
 }
 
 export async function listIphones(run: ExecFn = exec): Promise<SimDevice[]> {
-  const res = await run(['xcrun', 'simctl', 'list', 'devices', 'available', '-j'], 20_000);
+  // First CoreSimulatorService call on a fresh runner can take well over 20s.
+  const res = await run(['xcrun', 'simctl', 'list', 'devices', 'available', '-j'], 120_000);
   if (res.code !== 0) {
     throw new Error(`xcrun simctl list failed: ${tail(res.stderr || decode(res.stdout)) || 'unknown error'}`);
   }
