@@ -100,20 +100,44 @@ jobs:
           fi
           echo "Simulator is running."
 
-          cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate > /tmp/cloudflared.log 2>&1 &
-          TUNNEL_PID=$!
+          start_tunnel() {
+            local attempt i
+            for attempt in 1 2 3 4; do
+              cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate > /tmp/tunnel.log 2>&1 &
+              TUNNEL_PID=$!
+              for i in $(seq 1 20); do
+                URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/tunnel.log | head -n 1 || true)"
+                if [ -n "$URL" ]; then return 0; fi
+                if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+                sleep 1
+              done
+              kill "$TUNNEL_PID" 2>/dev/null || true
+              TUNNEL_PID=""
+              echo "cloudflared attempt $attempt failed: $(tail -n 2 /tmp/tunnel.log | tr '\n' ' ')"
+              sleep 4
+            done
+
+            echo "Falling back to pinggy tunnel..."
+            ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ServerAliveInterval=30 -R0:127.0.0.1:3000 a.pinggy.io > /tmp/tunnel.log 2>&1 &
+            TUNNEL_PID=$!
+            for i in $(seq 1 45); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.(free\.pinggy\.net|run\.pinggy-free\.link|free\.pinggy\.link)' /tmp/tunnel.log | head -n 1 || true)"
+              if [ -n "$URL" ]; then return 0; fi
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            TUNNEL_PID=""
+            return 1
+          }
+
           URL=""
-          for i in $(seq 1 60); do
-            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)"
-            if [ -n "$URL" ]; then break; fi
-            sleep 1
-          done
-          if [ -z "$URL" ]; then
+          if ! start_tunnel; then
             echo "Tunnel did not start"
-            cat /tmp/cloudflared.log
+            cat /tmp/tunnel.log
             exit 1
           fi
-
+          echo "Tunnel ready: $URL"
           {
             echo "## Live iOS Simulator"
             echo ""
