@@ -109,3 +109,19 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 - This was built on Windows, which has no `xcrun simctl`; the simctl wrapper, manager and frame loop are covered by tests with a stubbed runner, but have not yet run against a real Mac or real Simulator.
 - `idb` coordinate units (pixels passed from screenshot dimensions) are unverified on a real Mac.
 - No auth, multi-device pool, or video transport (screenshot polling at 150 ms; each idb input spawns the Python CLI).
+
+## Headless CLI node (local Mac)
+
+Run the simulator as a headless node that prints logs to the terminal and exposes the
+device API + WebSocket for remote browser clients (no UI is served by the node):
+
+```bash
+bun install
+# macOS prerequisites: Xcode + iOS Simulator runtime, idb-companion, fb-idb
+bun run node:mac          # dist/opencloudsim-node-darwin-arm64
+./dist/opencloudsim-node-darwin-arm64 --port 3000 --bind 0.0.0.0
+```
+
+Endpoints: `/ws` (state + video + input), `/ws-input`, `/api/health`, `/api/simulator`,
+`/api/simulator/start`, `/api/simulator/stats`.
+

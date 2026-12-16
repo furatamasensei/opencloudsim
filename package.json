@@ -12,7 +12,9 @@
     "typecheck": "nuxt typecheck",
     "check": "nuxt typecheck && bun test",
     "postinstall": "nuxt prepare",
-    "test:ios": "bun run scripts/ios-smoke.ts"
+    "test:ios": "bun run scripts/ios-smoke.ts",
+    "node:mac": "bun build --compile --target=bun-darwin-arm64 node/main.ts --outfile dist/opencloudsim-node-darwin-arm64",
+    "node:mac-x64": "bun build --compile --target=bun-darwin-x64 node/main.ts --outfile dist/opencloudsim-node-darwin-x64"
   },
   "dependencies": {
     "@pinia/nuxt": "^1.0.3",
