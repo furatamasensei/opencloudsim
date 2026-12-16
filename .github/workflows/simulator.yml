@@ -131,19 +131,19 @@ jobs:
           start_tunnel() {
             local attempt i code
             TUNNEL_KIND=""
-            for attempt in 1 2 3 4; do
+            for attempt in 1 2; do
               nohup cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate </dev/null > /tmp/tunnel.log 2>&1 &
               TUNNEL_PID=$!
               disown "$TUNNEL_PID" 2>/dev/null || true
               URL=""
-              for i in $(seq 1 20); do
+              for i in $(seq 1 15); do
                 URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/tunnel.log | head -n 1 || true)"
                 if [ -n "$URL" ]; then break; fi
                 if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
                 sleep 1
               done
               if [ -n "$URL" ]; then
-                for i in $(seq 1 40); do
+                for i in $(seq 1 15); do
                   if curl -fsS --max-time 10 "$URL/api/health" 2>/dev/null | grep -q '"ok":true'; then
                     TUNNEL_KIND="cloudflared"
                     return 0
