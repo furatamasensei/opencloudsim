@@ -260,6 +260,11 @@ export class IosSimulator {
     return this.running;
   }
 
+  /** Path to the idb CLI, or null when it is not installed (no touch / video streaming). */
+  get idbExecutable(): string | null {
+    return this.idbPath;
+  }
+
   /** Boots the device and returns the first real screenshot. */
   async start(): Promise<Frame> {
     // `simctl boot` errors when the device is already booted; bootstatus decides readiness either way.

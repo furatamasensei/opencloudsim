@@ -15,6 +15,7 @@ export interface SimulatorStateMessage {
   error: string | null;
   nativeIos: boolean;
   platform: string;
+  remote?: boolean;
   device: { name: string; udid: string; runtime: string } | null;
   width: number;
   height: number;
@@ -31,28 +32,41 @@ function clampUnit(value: number): number {
 }
 
 /**
- * Owns the whole browser <-> Nitro WebSocket lifecycle and the simulator state.
- * UI components only read refs and call tap/swipe.
+ * Owns the whole browser <-> Nitro WebSocket lifecycle and the simulator state:
+ * JSON control messages, screenshot fallback frames, H.264 video decoded with WebCodecs,
+ * and tap/swipe input. UI components only read refs, draw the canvas and call actions.
  */
 export const useSimulatorStore = defineStore('simulator', () => {
   const state = ref<SimulatorStateMessage['state'] | 'connecting'>('connecting');
   const error = ref<string | null>(null);
   const device = ref<SimulatorStateMessage['device']>(null);
   const frame = ref<{ src: string; width: number; height: number } | null>(null);
+  const deviceAspect = ref<number | null>(null);
   const overlayText = ref('Starting iOS Simulator…');
   const overlayVisible = ref(true);
   const spinning = ref(true);
+  const hasVideo = ref(false);
 
   const frameSrc = computed(() => frame.value?.src ?? '');
   const hasFrame = computed(() => frame.value !== null && !overlayVisible.value);
   const isRunning = computed(() => state.value === 'running');
-  const aspectRatio = computed(() =>
-    frame.value && frame.value.width > 0 && frame.value.height > 0 ? frame.value.width / frame.value.height : 390 / 844,
-  );
+  const aspectRatio = computed(() => {
+    if (frame.value && frame.value.width > 0 && frame.value.height > 0) {
+      return frame.value.width / frame.value.height;
+    }
+    return deviceAspect.value ?? 390 / 844;
+  });
 
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let wanted = false;
+
+  // WebCodecs H.264 decoding (server sends: JSON video-config, then binary [0x01, keyFlag, ...annexB AU]).
+  let canvas: HTMLCanvasElement | null = null;
+  let ctx: CanvasRenderingContext2D | null = null;
+  let decoder: VideoDecoder | null = null;
+  let decoderReady = false;
+  let awaitingKey = true;
 
   function showOverlay(text: string, spin: boolean) {
     overlayVisible.value = true;
@@ -62,6 +76,9 @@ export const useSimulatorStore = defineStore('simulator', () => {
   }
 
   function showFrame(payload: FramePayload) {
+    if (payload.width > 0 && payload.height > 0) {
+      deviceAspect.value = payload.width / payload.height;
+    }
     frame.value = {
       src: `data:${payload.mime};base64,${payload.data}`,
       width: payload.width,
@@ -71,19 +88,106 @@ export const useSimulatorStore = defineStore('simulator', () => {
     spinning.value = false;
   }
 
+  function closeDecoder() {
+    const current = decoder;
+    decoder = null;
+    decoderReady = false;
+    awaitingKey = true;
+    if (current) {
+      try {
+        current.close();
+      } catch {}
+    }
+  }
+
+  function stopVideo() {
+    closeDecoder();
+    hasVideo.value = false;
+  }
+
+  function configureVideo(codec: string) {
+    if (typeof VideoDecoder === 'undefined') {
+      console.warn('[opencloudsim] WebCodecs VideoDecoder is unavailable; keeping screenshot frames.');
+      return;
+    }
+    closeDecoder();
+    try {
+      const dec = new VideoDecoder({
+        output: (decoded) => {
+          try {
+            if (canvas && ctx) {
+              if (canvas.width !== decoded.displayWidth || canvas.height !== decoded.displayHeight) {
+                canvas.width = decoded.displayWidth;
+                canvas.height = decoded.displayHeight;
+              }
+              ctx.drawImage(decoded, 0, 0);
+              hasVideo.value = true;
+              overlayVisible.value = false;
+              spinning.value = false;
+              frame.value = null;
+            }
+          } finally {
+            decoded.close();
+          }
+        },
+        error: (err) => {
+          console.warn('[opencloudsim] H.264 decoder error; keeping screenshot frames:', err);
+          stopVideo();
+        },
+      });
+      const config = { codec, optimizeForLatency: true, avc: { format: 'annexb' } } as VideoDecoderConfig;
+      dec.configure(config);
+      decoder = dec;
+      decoderReady = true;
+      awaitingKey = true;
+    } catch (err) {
+      console.warn('[opencloudsim] could not configure the H.264 decoder:', err);
+      closeDecoder();
+    }
+  }
+
+  function handleVideoChunk(buffer: ArrayBuffer) {
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length < 2 || bytes[0] !== 1) return;
+    const dec = decoder;
+    if (!dec || !decoderReady) return;
+    const key = bytes[1] === 1;
+    if (awaitingKey) {
+      if (!key) return;
+      awaitingKey = false;
+    }
+    try {
+      dec.decode(
+        new EncodedVideoChunk({
+          type: key ? 'key' : 'delta',
+          timestamp: performance.now() * 1000,
+          data: bytes.subarray(2),
+        }),
+      );
+    } catch (err) {
+      console.warn('[opencloudsim] H.264 decode failed:', err);
+    }
+  }
+
+  function setCanvas(element: HTMLCanvasElement | null) {
+    canvas = element;
+    ctx = element ? element.getContext('2d') : null;
+  }
+
   function applyState(msg: SimulatorStateMessage) {
     state.value = msg.state;
     error.value = msg.error;
     device.value = msg.device;
+    if (msg.width > 0 && msg.height > 0) deviceAspect.value = msg.width / msg.height;
     const name = msg.device ? msg.device.name : 'iOS Simulator';
     if (msg.state === 'running') {
-      if (!frame.value) showOverlay(`Running ${name}…`, true);
-    } else if (msg.state === 'booting') {
-      showOverlay(`Booting ${name}…`, true);
-    } else if (msg.state === 'unavailable' || msg.state === 'error') {
-      showOverlay(msg.error || 'The iOS Simulator is unavailable.', false);
-    } else if (msg.state === 'stopped') {
-      showOverlay('Simulator stopped', false);
+      if (!frame.value && !hasVideo.value) showOverlay(`Running ${name}…`, true);
+    } else {
+      stopVideo();
+      if (msg.state === 'booting') showOverlay(`Booting ${name}…`, true);
+      else if (msg.state === 'unavailable' || msg.state === 'error') {
+        showOverlay(msg.error || 'The iOS Simulator is unavailable.', false);
+      } else if (msg.state === 'stopped') showOverlay('Simulator stopped', false);
     }
   }
 
@@ -100,22 +204,31 @@ export const useSimulatorStore = defineStore('simulator', () => {
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    ws.binaryType = 'arraybuffer';
     socket = ws;
 
     ws.onmessage = (event) => {
-      let msg: FramePayload | SimulatorStateMessage | NoticeMessage;
+      if (event.data instanceof ArrayBuffer) {
+        handleVideoChunk(event.data);
+        return;
+      }
+      if (typeof event.data !== 'string') return;
+      let msg: Record<string, any>;
       try {
-        msg = JSON.parse(String(event.data));
+        msg = JSON.parse(event.data);
       } catch {
         return;
       }
-      if (msg.type === 'state') applyState(msg);
-      else if (msg.type === 'frame') showFrame(msg);
+      if (msg.type === 'state') applyState(msg as SimulatorStateMessage);
+      else if (msg.type === 'frame') showFrame(msg as FramePayload);
+      else if (msg.type === 'video-config') configureVideo(String(msg.codec));
+      else if (msg.type === 'video-stop') stopVideo();
       else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
     };
 
     ws.onclose = () => {
       if (socket === ws) socket = null;
+      stopVideo();
       if (!wanted) return;
       state.value = 'connecting';
       showOverlay('Reconnecting…', true);
@@ -133,6 +246,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+    stopVideo();
     const ws = socket;
     socket = null;
     try {
@@ -168,10 +282,12 @@ export const useSimulatorStore = defineStore('simulator', () => {
     spinning,
     frameSrc,
     hasFrame,
+    hasVideo,
     isRunning,
     aspectRatio,
     connect,
     disconnect,
+    setCanvas,
     tap,
     swipe,
   };

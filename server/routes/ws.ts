@@ -7,7 +7,11 @@ export default defineWebSocketHandler({
     const manager = getSimulatorManager();
     const send = (message: unknown) => {
       try {
-        peer.send(JSON.stringify(message));
+        if (message instanceof Uint8Array) {
+          peer.send(Buffer.from(message.buffer, message.byteOffset, message.byteLength));
+        } else {
+          peer.send(JSON.stringify(message));
+        }
       } catch {}
     };
     peer.context.unsubscribe = manager.subscribe(send);

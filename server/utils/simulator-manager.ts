@@ -12,6 +12,7 @@ import {
   type Platform,
   type SimInput,
 } from './ios-simulator';
+import { IdbVideoStreamer } from './video-stream';
 
 export type SimulatorState = 'stopped' | 'booting' | 'running' | 'error' | 'unavailable';
 export type SimulatorSubscriber = (message: unknown) => void;
@@ -100,6 +101,8 @@ export class SimulatorManager {
   private starting: Promise<void> | null = null;
   private frameTimer: ReturnType<typeof setInterval> | null = null;
   private capturing = false;
+  private video: IdbVideoStreamer | null = null;
+  private videoActive = false;
   private readonly subscribers = new Set<SimulatorSubscriber>();
   private readonly opts: ManagerOptions;
   private readonly frameIntervalMs: number;
@@ -144,8 +147,10 @@ export class SimulatorManager {
     this.deliver(subscriber, this.snapshot());
     if (this.lastFrame) this.deliver(subscriber, this.lastFrame);
     if (!this.node && (this.state === 'stopped' || this.state === 'error')) void this.start();
+    else if (!this.node && this.state === 'running' && this.sim) this.restartVideo();
     return () => {
       this.subscribers.delete(subscriber);
+      if (this.subscribers.size === 0) this.stopVideo(false);
     };
   }
 
@@ -268,6 +273,7 @@ export class SimulatorManager {
         this.startFrameLoop();
         this.broadcastState();
         this.broadcast(firstMessage);
+        if (this.subscribers.size > 0) this.restartVideo();
       } catch (error) {
         this.error = errorMessage(error);
         this.state = 'error';
@@ -312,6 +318,7 @@ export class SimulatorManager {
   }
 
   async stop(): Promise<void> {
+    this.stopVideo(false);
     if (this.node) {
       const send = this.node;
       this.node = null;
@@ -342,6 +349,7 @@ export class SimulatorManager {
 
   /** Stops timers, subscribers and the simulator (used by tests). */
   async dispose(): Promise<void> {
+    this.stopVideo(false);
     this.stopFrameLoop();
     if (this.starting) await this.starting.catch(() => {});
     const current = this.sim;
@@ -349,6 +357,55 @@ export class SimulatorManager {
     this.node = null;
     this.subscribers.clear();
     if (current) await current.stop().catch(() => {});
+  }
+
+  /** Starts (or restarts) the H.264 video stream for the current simulator. */
+  private restartVideo(): void {
+    this.stopVideo(false);
+    const sim = this.sim;
+    const idb = sim?.idbExecutable;
+    if (!sim || !idb || process.env.IOS_VIDEO === '0') return;
+    let streamer: IdbVideoStreamer;
+    streamer = new IdbVideoStreamer(
+      idb,
+      sim.device.udid,
+      {
+        onConfig: (codec) => {
+          if (this.video !== streamer) return;
+          this.videoActive = true;
+          this.broadcast({ type: 'video-config', codec });
+        },
+        onAccessUnit: (unit) => {
+          if (this.video !== streamer) return;
+          this.videoActive = true;
+          const out = new Uint8Array(unit.data.length + 2);
+          out[0] = 1;
+          out[1] = unit.key ? 1 : 0;
+          out.set(unit.data, 2);
+          this.broadcast(out);
+        },
+        onStop: (reason) => {
+          if (this.video !== streamer) return;
+          this.video = null;
+          const wasActive = this.videoActive;
+          this.videoActive = false;
+          if (reason) this.log(`video stream stopped: ${reason}`);
+          if (wasActive) this.broadcast({ type: 'video-stop' });
+        },
+      },
+      this.log,
+    );
+    this.video = streamer;
+    streamer.start();
+  }
+
+  private stopVideo(notify: boolean): void {
+    const current = this.video;
+    this.video = null;
+    const wasActive = this.videoActive;
+    this.videoActive = false;
+    if (current) current.stop();
+    if (notify && wasActive) this.broadcast({ type: 'video-stop' });
   }
 
   private frameMessage(frame: Frame): FrameMessage {
@@ -387,7 +444,9 @@ export class SimulatorManager {
   }
 
   private async tick(): Promise<void> {
-    if (this.state !== 'running' || !this.sim || this.node || this.capturing) return;
+    if (this.state !== 'running' || !this.sim || this.node || this.capturing || this.videoActive) return;
+    // Nobody is watching: don't burn runner CPU on screenshots.
+    if (this.subscribers.size === 0) return;
     this.capturing = true;
     try {
       const frame = await this.sim.capture();

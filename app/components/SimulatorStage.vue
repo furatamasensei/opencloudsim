@@ -4,9 +4,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useSimulatorStore } from '~/stores/simulator';
 
 const store = useSimulatorStore();
-const { frameSrc, hasFrame, overlayVisible, spinning, overlayText, aspectRatio } = storeToRefs(store);
+const { frameSrc, hasFrame, hasVideo, overlayVisible, spinning, overlayText, aspectRatio } = storeToRefs(store);
 
 const screenEl = ref<HTMLElement | null>(null);
+const canvasEl = ref<HTMLCanvasElement | null>(null);
 let drag: { x: number; y: number; t: number; pointerId: number } | null = null;
 
 const iphoneStyle = computed<Record<string, string>>(() => ({
@@ -53,11 +54,13 @@ function preventContextMenu(event: Event) {
 }
 
 onMounted(() => {
+  store.setCanvas(canvasEl.value);
   store.connect();
 });
 
 onBeforeUnmount(() => {
   store.disconnect();
+  store.setCanvas(null);
 });
 </script>
 
@@ -72,7 +75,8 @@ onBeforeUnmount(() => {
         @pointercancel="onPointerCancel"
         @contextmenu="preventContextMenu"
       >
-        <img v-show="hasFrame" class="frame" :src="frameSrc" alt="iOS Simulator screen" draggable="false" />
+        <img v-show="hasFrame && !hasVideo" class="frame" :src="frameSrc" alt="iOS Simulator screen" draggable="false" />
+        <canvas v-show="hasVideo" ref="canvasEl" class="frame" aria-hidden="true"></canvas>
         <div v-show="overlayVisible" class="overlay">
           <span v-show="spinning" class="spinner" />
           <span>{{ overlayText }}</span>
