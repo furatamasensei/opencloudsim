@@ -12,6 +12,8 @@ const canvasEl = ref<HTMLCanvasElement | null>(null);
 const MOVE_INTERVAL_MS = 16;
 let drag: {
   pointerId: number;
+  startX: number;
+  startY: number;
   x: number;
   y: number;
   sentX: number;
@@ -59,10 +61,30 @@ function onPointerDown(event: PointerEvent) {
   if (!mapped.inside) return;
   screenEl.value?.setPointerCapture(event.pointerId);
   const now = performance.now();
-  drag = { pointerId: event.pointerId, x: mapped.x, y: mapped.y, sentX: mapped.x, sentY: mapped.y, sentAt: now, startedAt: now, rawX: raw.x, rawY: raw.y };
+  drag = {
+    pointerId: event.pointerId,
+    startX: mapped.x,
+    startY: mapped.y,
+    x: mapped.x,
+    y: mapped.y,
+    sentX: mapped.x,
+    sentY: mapped.y,
+    sentAt: 0,
+    startedAt: now,
+    rawX: raw.x,
+    rawY: raw.y,
+  };
   store.touchDown(mapped.x, mapped.y);
   setDot(raw.x, raw.y, true);
   console.info('[ocs:pointer] down', JSON.stringify({ x: +mapped.x.toFixed(3), y: +mapped.y.toFixed(3), pointerType: event.pointerType, t: Math.round(now) }));
+}
+
+function sendMove(x: number, y: number, now: number) {
+  if (!drag) return;
+  drag.sentAt = now;
+  drag.sentX = x;
+  drag.sentY = y;
+  store.touchMove(x, y);
 }
 
 function onPointerMove(event: PointerEvent) {
@@ -77,12 +99,10 @@ function onPointerMove(event: PointerEvent) {
   drag.rawY = raw.y;
   setDot(raw.x, raw.y, true);
   const now = performance.now();
-  if (now - drag.sentAt < MOVE_INTERVAL_MS) return;
-  if (Math.abs(x - drag.sentX) < 0.001 && Math.abs(y - drag.sentY) < 0.001) return;
-  drag.sentAt = now;
-  drag.sentX = x;
-  drag.sentY = y;
-  store.touchMove(x, y);
+  if (Math.abs(x - drag.sentX) < 0.0015 && Math.abs(y - drag.sentY) < 0.0015) return;
+  // The first movement always goes out immediately, so even a very fast flick never looks like a tap.
+  if (drag.sentAt !== 0 && now - drag.sentAt < MOVE_INTERVAL_MS) return;
+  sendMove(x, y, now);
 }
 
 function onPointerUp(event: PointerEvent) {
@@ -94,10 +114,14 @@ function onPointerUp(event: PointerEvent) {
   const endX = mapped.inside ? mapped.x : start.x;
   const endY = mapped.inside ? mapped.y : start.y;
   const rect = screenEl.value!.getBoundingClientRect();
-  const moved = Math.hypot((endX - start.x) * rect.width, (endY - start.y) * rect.height);
+  const moved = Math.hypot((endX - start.startX) * rect.width, (endY - start.startY) * rect.height);
   const elapsed = performance.now() - start.startedAt;
   setDot(start.rawX, start.rawY, false);
-  console.info('[ocs:pointer] up', JSON.stringify({ x: +start.x.toFixed(3), y: +start.y.toFixed(3), x2: +endX.toFixed(3), y2: +endY.toFixed(3), moved: Math.round(moved), elapsed: Math.round(elapsed) }));
+  console.info('[ocs:pointer] up', JSON.stringify({ x: +start.startX.toFixed(3), y: +start.startY.toFixed(3), x2: +endX.toFixed(3), y2: +endY.toFixed(3), moved: Math.round(moved), elapsed: Math.round(elapsed) }));
+  // Flush the final position before lifting so a fast gesture never collapses into a tap.
+  if (moved > 2 && (Math.abs(endX - start.sentX) > 0.0015 || Math.abs(endY - start.sentY) > 0.0015)) {
+    store.touchMove(endX, endY);
+  }
   store.touchUp(endX, endY);
 }
 

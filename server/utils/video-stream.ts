@@ -41,6 +41,13 @@ export class IdbVideoStreamer {
   private readonly log: (message: string) => void;
   private requested = { fps: 30, scale: 0.5, quality: 0.4 };
   private sawOutput = false;
+  /** Which source is currently feeding frames, for diagnostics. */
+  source: 'capture' | 'idb' | '' = '';
+  captureFailure = '';
+
+  get diagnostics(): { source: string; captureFailure: string } {
+    return { source: this.source, captureFailure: this.captureFailure };
+  }
 
   constructor(
     private readonly idb: string,
@@ -110,6 +117,7 @@ export class IdbVideoStreamer {
       return;
     }
     this.proc = proc;
+    this.source = 'capture';
     this.sawOutput = false;
     proc.stdout.on('data', (chunk: Buffer) => {
       this.sawOutput = true;
@@ -143,6 +151,7 @@ export class IdbVideoStreamer {
     proc.on('error', (error) => {
       if (this.stopped) return;
       this.proc = null;
+      this.captureFailure = error.message;
       this.log(`native capture failed (${error.message}); using idb video-stream`);
       this.fallbackToIdb();
     });
@@ -150,6 +159,7 @@ export class IdbVideoStreamer {
       if (this.stopped) return;
       this.proc = null;
       const detail = stderrTail.trim().split('\n').slice(-2).join(' ').slice(-200);
+      this.captureFailure = `exit ${code}/${signal ?? 'none'}: ${detail}`;
       this.log(`native capture exited (code=${code} signal=${signal ?? 'none'}): ${detail}; using idb video-stream`);
       this.captureBuffer = Buffer.alloc(0);
       this.fallbackToIdb();
@@ -187,6 +197,7 @@ export class IdbVideoStreamer {
       return;
     }
     this.proc = proc;
+    this.source = 'idb';
     let stderr = '';
     proc.stdout.on('data', (chunk: Buffer) => this.parser.push(chunk));
     proc.stderr.on('data', (chunk: Buffer) => {
