@@ -1,0 +1,138 @@
+name: Simulator Session
+
+# Manual, time-boxed live session: boots the real iOS Simulator on a macOS runner
+# and exposes the Nuxt UI + WebSocket through a Cloudflare quick tunnel.
+# GitHub-hosted runners are meant for CI; keep sessions short and for
+# development/testing of this repo only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'Minutes to keep the live simulator URL open (1-180)'
+        required: false
+        default: '20'
+        type: string
+
+concurrency:
+  group: simulator-session
+  cancel-in-progress: false
+
+jobs:
+  live-simulator:
+    name: Live native iOS Simulator (macOS)
+    runs-on: macos-15
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies and build
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Install cloudflared
+        run: brew install cloudflared
+      - name: Install idb for touch and text input (best effort)
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          brew tap facebook/fb
+          brew install idb-companion
+          python3 -m pip install --user --break-system-packages fb-idb || python3 -m pip install --user fb-idb
+          IDB="$(command -v idb || find "$HOME/Library/Python" -name idb -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$IDB" ]; then
+            echo "$(dirname "$IDB")" >> "$GITHUB_PATH"
+            echo "idb available at $IDB"
+          else
+            echo "idb CLI not found; touch/text input will be unavailable"
+          fi
+      - name: Run live simulator session
+        env:
+          SESSION_MINUTES: ${{ inputs.minutes }}
+          IOS_BOOT_TIMEOUT_MS: '420000'
+          PORT: '3000'
+          HOST: '127.0.0.1'
+        run: |
+          set -euo pipefail
+          minutes="${SESSION_MINUTES:-20}"
+          case "$minutes" in ''|*[!0-9]*) minutes=20 ;; esac
+          if [ "$minutes" -lt 1 ]; then minutes=1; fi
+          if [ "$minutes" -gt 180 ]; then minutes=180; fi
+          echo "Session length: ${minutes} minute(s)"
+
+          node .output/server/index.mjs > /tmp/opencloudsim.log 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            kill "${TUNNEL_PID:-}" "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Nuxt server failed to start"
+            cat /tmp/opencloudsim.log
+            exit 1
+          fi
+
+          echo "Booting the native iOS Simulator on the runner..."
+          curl -fsS -X POST http://127.0.0.1:3000/api/simulator/start >/dev/null
+          booted=0
+          for i in $(seq 1 300); do
+            state="$(curl -fsS http://127.0.0.1:3000/api/simulator || true)"
+            if echo "$state" | grep -q '"state":"running"'; then booted=1; break; fi
+            if echo "$state" | grep -q '"state":"error"'; then
+              echo "$state"
+              echo "Simulator failed to boot"
+              cat /tmp/opencloudsim.log
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$booted" -ne 1 ]; then
+            echo "Simulator did not become ready in time"
+            exit 1
+          fi
+          echo "Simulator is running."
+
+          cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate > /tmp/cloudflared.log 2>&1 &
+          TUNNEL_PID=$!
+          URL=""
+          for i in $(seq 1 60); do
+            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            echo "Tunnel did not start"
+            cat /tmp/cloudflared.log
+            exit 1
+          fi
+
+          {
+            echo "## Live iOS Simulator"
+            echo ""
+            echo "Open this URL from any browser (Windows included):"
+            echo ""
+            echo "**$URL**"
+            echo ""
+            echo "Real iOS Simulator on this macOS runner, streamed over WebSocket. The session closes automatically after ${minutes} minute(s)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Live iOS Simulator::$URL"
+          echo "LIVE_URL=$URL"
+
+          end_at=$(( $(date +%s) + minutes * 60 ))
+          while [ "$(date +%s)" -lt "$end_at" ]; do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "Server exited; ending session."
+              cat /tmp/opencloudsim.log
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "Session duration reached; shutting down."

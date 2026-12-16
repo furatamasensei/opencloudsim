@@ -1,7 +1,7 @@
 import { defineWebSocketHandler } from 'h3';
 import { getSimulatorManager } from '../utils/simulator-manager';
 
-// Browser <-> Nitro realtime channel: server sends state/frame/notice, client sends input events.
+// Browser <-> Nitro realtime channel: server sends state/frame/notice/ping, client sends input events.
 export default defineWebSocketHandler({
   open(peer) {
     const manager = getSimulatorManager();
@@ -11,6 +11,12 @@ export default defineWebSocketHandler({
       } catch {}
     };
     peer.context.unsubscribe = manager.subscribe(send);
+    // Keeps WebSocket connections alive through tunnels/proxies while the screen is static.
+    peer.context.pingTimer = setInterval(() => {
+      try {
+        peer.send(JSON.stringify({ type: 'ping' }));
+      } catch {}
+    }, 20_000);
   },
   message(peer, message) {
     const manager = getSimulatorManager();
@@ -23,6 +29,8 @@ export default defineWebSocketHandler({
     if (payload.type === 'input') manager.input(payload.event);
   },
   close(peer) {
+    const pingTimer = peer.context.pingTimer;
+    if (pingTimer) clearInterval(pingTimer as ReturnType<typeof setInterval>);
     const unsubscribe = peer.context.unsubscribe;
     if (typeof unsubscribe === 'function') unsubscribe();
   },

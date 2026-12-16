@@ -72,6 +72,20 @@ bun run check      # both
 - **check** (ubuntu-latest): `bun install --frozen-lockfile`, `bun run typecheck`, `bun test`, `bun run build`.
 - **ios-simulator** (macos-15, pinned because macOS 26 arm64 runners have intermittent `simctl io screenshot` timeouts — actions/runner-images#13830): prints Xcode/simulator runtimes, then `bun run test:ios` (`scripts/ios-smoke.ts`) boots a real iOS Simulator through `SimulatorManager`, asserts that a real PNG frame arrives, and uploads it as the `ios-simulator-smoke` workflow artifact (`artifacts/ios-simulator-smoke.png`). On a public repository, standard macOS runner minutes are free; the job is a short CI check, not a hosted device node.
 
+## Live session from GitHub Actions (no Mac at hand)
+
+`.github/workflows/simulator.yml` is a manual, time-boxed workflow: the macOS runner boots the real iOS Simulator, serves this Nuxt app, and exposes it through a Cloudflare quick tunnel (HTTPS + WebSocket, no account needed).
+
+```bash
+gh workflow run simulator.yml -f minutes=20
+gh run list --workflow simulator.yml --limit 1
+gh run view <run-id> --web      # Summary tab shows the https://*.trycloudflare.com URL
+```
+
+Open the URL in any browser, including on Windows. The simulator is already booted when the URL appears, and the session ends automatically when the timer runs out (1-180 minutes). `idb` (touch/text input) is installed best-effort; frames and app install work without it.
+
+Keep sessions short and for developing/testing this repo: GitHub-hosted runners are meant for CI, and using them for an always-on interactive service can get the account restricted.
+
 ## Configuration
 
 | Variable | Default | Meaning |

@@ -1,5 +1,5 @@
-// Owns the single native iOS Simulator session: boot, frame polling, subscribers, input, stop.
-// Nitro routes and the WebSocket handler talk to this class; it has no HTTP or UI knowledge.
+// Owns the single simulator session shown to browsers: either the local native iOS
+// Simulator (macOS + simctl) or a remote macOS device node that connects over WebSocket.
 import { createHash } from 'node:crypto';
 import {
   findExecutable,
@@ -15,6 +15,7 @@ import {
 
 export type SimulatorState = 'stopped' | 'booting' | 'running' | 'error' | 'unavailable';
 export type SimulatorSubscriber = (message: unknown) => void;
+export type NodeSender = (message: unknown) => void;
 
 export interface ManagerOptions {
   platform?: Platform;
@@ -26,13 +27,28 @@ export interface ManagerOptions {
   log?: (message: string) => void;
 }
 
+export interface DeviceIdentity {
+  name: string;
+  udid: string;
+  runtime: string;
+}
+
+interface FrameMessage {
+  type: 'frame';
+  mime: string;
+  data: string;
+  width: number;
+  height: number;
+}
+
 export interface SimulatorSnapshot {
   type: 'state';
   state: SimulatorState;
   error: string | null;
   nativeIos: boolean;
   platform: string;
-  device: { name: string; udid: string; runtime: string } | null;
+  remote: boolean;
+  device: DeviceIdentity | null;
   width: number;
   height: number;
 }
@@ -77,7 +93,9 @@ export class SimulatorManager {
   error: string | null;
 
   private sim: IosSimulator | null = null;
-  private lastFrame: Frame | null = null;
+  private node: NodeSender | null = null;
+  private device: DeviceIdentity | null = null;
+  private lastFrame: FrameMessage | null = null;
   private lastFrameHash = '';
   private starting: Promise<void> | null = null;
   private frameTimer: ReturnType<typeof setInterval> | null = null;
@@ -95,11 +113,15 @@ export class SimulatorManager {
     this.frameIntervalMs = opts.frameIntervalMs ?? 400;
     this.log = opts.log ?? ((message) => console.log(`[opencloudsim] ${message}`));
     this.state = this.supported ? 'stopped' : 'unavailable';
-    this.error = this.supported ? null : this.unavailableMessage();
+    this.error = this.supported ? null : this.waitingMessage();
   }
 
-  private unavailableMessage(): string {
-    return `This server is running on ${this.platform}, but the native iOS Simulator only runs on macOS with Xcode (xcrun simctl). Run the Nuxt server on a Mac or a cloud Mac; the browser can stay on any machine.`;
+  private waitingMessage(): string {
+    return `No local native iOS Simulator here: this server runs on ${this.platform}, while Apple's Simulator needs macOS with Xcode (xcrun simctl). Waiting for a macOS device node (GitHub Actions workflow "iOS device node (CI)") to connect…`;
+  }
+
+  get hasNode(): boolean {
+    return this.node !== null;
   }
 
   snapshot(): SimulatorSnapshot {
@@ -109,29 +131,105 @@ export class SimulatorManager {
       error: this.error,
       nativeIos: this.supported,
       platform: this.platform,
-      device: this.sim
-        ? { name: this.sim.device.name, udid: this.sim.device.udid, runtime: this.sim.device.runtime }
-        : null,
+      remote: this.node !== null,
+      device: this.device,
       width: this.lastFrame?.width ?? 0,
       height: this.lastFrame?.height ?? 0,
     };
   }
 
-  /** Adds a live client (WebSocket peer), sends the current state/frame, and boots if needed. */
+  /** Adds a live browser client, sends the current state/frame, and boots locally if needed. */
   subscribe(subscriber: SimulatorSubscriber): () => void {
     this.subscribers.add(subscriber);
     this.deliver(subscriber, this.snapshot());
-    if (this.lastFrame) this.deliver(subscriber, this.frameMessage(this.lastFrame));
-    if (this.state === 'stopped' || this.state === 'error') void this.start();
+    if (this.lastFrame) this.deliver(subscriber, this.lastFrame);
+    if (!this.node && (this.state === 'stopped' || this.state === 'error')) void this.start();
     return () => {
       this.subscribers.delete(subscriber);
     };
   }
 
+  /**
+   * Registers a remote macOS device node as the active simulator backend.
+   * Only one node is used at a time; the newest connection wins.
+   */
+  attachNode(send: NodeSender): () => void {
+    this.node = send;
+    this.device = null;
+    this.lastFrame = null;
+    this.lastFrameHash = '';
+    this.state = 'booting';
+    this.error = null;
+    this.broadcastState();
+    return () => {
+      if (this.node !== send) return;
+      this.node = null;
+      this.device = null;
+      this.lastFrame = null;
+      this.lastFrameHash = '';
+      this.state = this.supported ? 'stopped' : 'unavailable';
+      this.error = this.supported ? null : this.waitingMessage();
+      this.broadcastState();
+    };
+  }
+
+  /** Handles messages sent by a remote device node (relayed verbatim to browser clients). */
+  handleNodeMessage(raw: unknown): void {
+    if (!raw || typeof raw !== 'object') return;
+    const msg = raw as Record<string, unknown>;
+    if (msg.type === 'state') {
+      if (msg.state === 'booting') {
+        this.state = 'booting';
+        this.error = null;
+        this.broadcastState();
+      } else if (msg.state === 'running') {
+        this.state = 'running';
+        this.error = null;
+        const device = msg.device as Record<string, unknown> | undefined;
+        if (device && typeof device.name === 'string' && typeof device.udid === 'string' && typeof device.runtime === 'string') {
+          this.device = { name: device.name, udid: device.udid, runtime: device.runtime };
+        }
+        this.broadcastState();
+      } else if (msg.state === 'error') {
+        this.state = 'error';
+        this.error = typeof msg.error === 'string' && msg.error ? msg.error.slice(0, 500) : 'Remote simulator failed';
+        this.broadcastState();
+      } else if (msg.state === 'stopped') {
+        this.state = 'stopped';
+        this.error = null;
+        this.broadcastState();
+      }
+      return;
+    }
+    if (msg.type === 'frame') {
+      if (typeof msg.data !== 'string') return;
+      if (!['image/png', 'image/jpeg', 'image/svg+xml'].includes(String(msg.mime))) return;
+      const width = Number(msg.width);
+      const height = Number(msg.height);
+      this.lastFrame = {
+        type: 'frame',
+        mime: String(msg.mime),
+        data: msg.data,
+        width: Number.isFinite(width) ? width : 0,
+        height: Number.isFinite(height) ? height : 0,
+      };
+      this.broadcast(this.lastFrame);
+      return;
+    }
+    if (msg.type === 'notice') {
+      this.broadcast({
+        type: 'notice',
+        level: msg.level === 'error' ? 'error' : 'info',
+        message: String(msg.message ?? '').slice(0, 500),
+      });
+    }
+  }
+
   start(): Promise<void> {
+    if (this.node) return Promise.resolve();
     if (!this.supported) {
       this.state = 'unavailable';
-      this.error = this.unavailableMessage();
+      this.error = this.waitingMessage();
       this.broadcastState();
       return Promise.resolve();
     }
@@ -161,13 +259,15 @@ export class SimulatorManager {
           });
         }
         const first = await this.sim.start();
-        this.lastFrame = first;
+        const firstMessage = this.frameMessage(first);
+        this.device = { name: this.sim.device.name, udid: this.sim.device.udid, runtime: this.sim.device.runtime };
+        this.lastFrame = firstMessage;
         this.lastFrameHash = hashFrame(first.data);
         this.state = 'running';
         this.log(`simulator running: ${this.sim.device.name} (${this.sim.device.runtime})`);
         this.startFrameLoop();
         this.broadcastState();
-        this.broadcast(this.frameMessage(first));
+        this.broadcast(firstMessage);
       } catch (error) {
         this.error = errorMessage(error);
         this.state = 'error';
@@ -175,6 +275,7 @@ export class SimulatorManager {
         this.broadcastState();
         const failed = this.sim;
         this.sim = null;
+        this.device = null;
         this.lastFrame = null;
         this.lastFrameHash = '';
         if (failed) await failed.stop().catch(() => {});
@@ -186,11 +287,18 @@ export class SimulatorManager {
     return boot;
   }
 
-  /** Handles raw input from a browser message. Invalid input is ignored; device errors become notices. */
+  /** Handles raw input from a browser. Invalid input is ignored; device errors become notices. */
   input(raw: unknown): void {
-    if (this.state !== 'running' || !this.sim) return;
+    if (this.state !== 'running') return;
     const event = parseSimInput(raw);
     if (!event) return;
+    if (this.node) {
+      try {
+        this.node({ type: 'input', event });
+      } catch {}
+      return;
+    }
+    if (!this.sim) return;
     const sim = this.sim;
     void sim.input(event).catch((error) => {
       this.broadcast({ type: 'notice', level: 'error', message: errorMessage(error) });
@@ -198,20 +306,36 @@ export class SimulatorManager {
   }
 
   async install(zipPath: string, filename: string): Promise<string> {
+    if (this.node) throw new Error('Installing apps is only supported when the simulator runs on the same macOS server');
     if (this.state !== 'running' || !this.sim) throw new Error('The simulator is not running yet');
     return this.sim.install(zipPath, filename);
   }
 
   async stop(): Promise<void> {
+    if (this.node) {
+      const send = this.node;
+      this.node = null;
+      this.device = null;
+      this.lastFrame = null;
+      this.lastFrameHash = '';
+      this.state = this.supported ? 'stopped' : 'unavailable';
+      this.error = this.supported ? null : this.waitingMessage();
+      try {
+        send({ type: 'stop' });
+      } catch {}
+      this.broadcastState();
+      return;
+    }
     // Let an in-flight boot settle first so no simulator is left booted and untracked.
     if (this.starting) await this.starting.catch(() => {});
     this.stopFrameLoop();
     const current = this.sim;
     this.sim = null;
+    this.device = null;
     this.lastFrame = null;
     this.lastFrameHash = '';
     this.state = this.supported ? 'stopped' : 'unavailable';
-    this.error = this.supported ? null : this.unavailableMessage();
+    this.error = this.supported ? null : this.waitingMessage();
     if (current) await current.stop().catch(() => {});
     this.broadcastState();
   }
@@ -222,11 +346,12 @@ export class SimulatorManager {
     if (this.starting) await this.starting.catch(() => {});
     const current = this.sim;
     this.sim = null;
+    this.node = null;
     this.subscribers.clear();
     if (current) await current.stop().catch(() => {});
   }
 
-  private frameMessage(frame: Frame) {
+  private frameMessage(frame: Frame): FrameMessage {
     return {
       type: 'frame',
       mime: frame.mime,
@@ -262,16 +387,17 @@ export class SimulatorManager {
   }
 
   private async tick(): Promise<void> {
-    if (this.state !== 'running' || !this.sim || this.capturing) return;
+    if (this.state !== 'running' || !this.sim || this.node || this.capturing) return;
     this.capturing = true;
     try {
       const frame = await this.sim.capture();
       if (!frame || this.state !== 'running') return;
       const hash = hashFrame(frame.data);
       if (hash === this.lastFrameHash) return;
-      this.lastFrame = frame;
+      const message = this.frameMessage(frame);
+      this.lastFrame = message;
       this.lastFrameHash = hash;
-      this.broadcast(this.frameMessage(frame));
+      this.broadcast(message);
     } catch (error) {
       this.log(`capture error: ${errorMessage(error)}`);
     } finally {
@@ -280,7 +406,7 @@ export class SimulatorManager {
   }
 }
 
-/** Process-wide singleton used by Nitro API routes and the /ws handler. */
+/** Process-wide singleton used by Nitro API routes and WebSocket handlers. */
 export function getSimulatorManager(): SimulatorManager {
   const holder = globalThis as typeof globalThis & { __opencloudsimManager?: SimulatorManager };
   if (!holder.__opencloudsimManager) holder.__opencloudsimManager = new SimulatorManager();
