@@ -96,6 +96,10 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 | `IOS_FIRST_FRAME_TIMEOUT_MS` | `180000` | How long to keep retrying `simctl screenshot` for the first frame after boot |
 | `IOS_FRAME_MAX_EDGE` | `900` | Longest edge of streamed JPEG frames |
 | `IOS_JPEG_QUALITY` | `55` | `sips` JPEG quality (20-100) |
+| `IOS_VIDEO` | on | Set to `0` to disable H.264 streaming and stay on JPEG frames |
+| `IOS_VIDEO_FPS` | `24` | `idb video-stream` frame rate |
+| `IOS_VIDEO_SCALE` | `0.4` | Scale factor for streamed video (0-1) |
+| `IOS_VIDEO_QUALITY` | `0.35` | H.264 compression quality (0-1) |
 
 ## Limits / untested
 
