@@ -65,6 +65,13 @@ bun run check      # both
 - Browser → server: `{ type: "input", event }` where event is `{ type: "touch", action: "tap", x, y }`, `{ type: "touch", action: "swipe", x, y, x2, y2, durationMs }`, or `{ type: "text", text }` with normalized coordinates.
 - Connecting a browser subscriber to `/ws` boots the simulator automatically if it is stopped or errored.
 
+## CI (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+- **check** (ubuntu-latest): `bun install --frozen-lockfile`, `bun run typecheck`, `bun test`, `bun run build`.
+- **ios-simulator** (macos-latest): prints Xcode/simulator runtimes, then `bun run test:ios` (`scripts/ios-smoke.ts`) boots a real iOS Simulator through `SimulatorManager` and asserts that a real PNG frame arrives. On a public repository, standard macOS runner minutes are free; the job is a short CI check, not a hosted device node.
+
 ## Configuration
 
 | Variable | Default | Meaning |

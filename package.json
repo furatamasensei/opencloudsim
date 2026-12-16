@@ -11,7 +11,8 @@
     "test": "bun test",
     "typecheck": "nuxt typecheck",
     "check": "nuxt typecheck && bun test",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare",
+    "test:ios": "bun run scripts/ios-smoke.ts"
   },
   "dependencies": {
     "@pinia/nuxt": "^1.0.3",
