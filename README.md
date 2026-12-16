@@ -70,7 +70,7 @@ bun run check      # both
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - **check** (ubuntu-latest): `bun install --frozen-lockfile`, `bun run typecheck`, `bun test`, `bun run build`.
-- **ios-simulator** (macos-latest): prints Xcode/simulator runtimes, then `bun run test:ios` (`scripts/ios-smoke.ts`) boots a real iOS Simulator through `SimulatorManager` and asserts that a real PNG frame arrives. On a public repository, standard macOS runner minutes are free; the job is a short CI check, not a hosted device node.
+- **ios-simulator** (macos-15, pinned because macOS 26 arm64 runners have intermittent `simctl io screenshot` timeouts — actions/runner-images#13830): prints Xcode/simulator runtimes, then `bun run test:ios` (`scripts/ios-smoke.ts`) boots a real iOS Simulator through `SimulatorManager` and asserts that a real PNG frame arrives. On a public repository, standard macOS runner minutes are free; the job is a short CI check, not a hosted device node.
 
 ## Configuration
 

@@ -105,6 +105,14 @@ function tail(value: string, max = 400): string {
   return trimmed.length > max ? trimmed.slice(-max) : trimmed;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** Finds an executable on PATH without relying on Bun-specific helpers. */
 export function findExecutable(name: string): string | null {
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
@@ -199,6 +207,7 @@ export interface SimctlRuntimeOptions {
 export class IosSimulator {
   private currentFrame: Frame | null = null;
   private running = false;
+  private lastCaptureError: string | null = null;
   private readonly run: ExecFn;
   private readonly bootTimeoutMs: number;
   private readonly idbPath: string | null;
@@ -224,10 +233,18 @@ export class IosSimulator {
     if (status.code !== 0) {
       throw new Error(`iOS Simulator failed to boot: ${tail(status.stderr || decode(status.stdout)) || 'bootstatus failed'}`);
     }
-    const first = await this.capture();
-    if (!first) throw new Error('Booted the simulator, but could not capture a screenshot');
-    this.running = true;
-    return first;
+    // A freshly booted Simulator can need a moment before its display produces a frame.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const first = await this.capture();
+      if (first) {
+        this.running = true;
+        return first;
+      }
+      if (attempt < 3) await delay(2000);
+    }
+    throw new Error(
+      `Booted the simulator, but could not capture a screenshot: ${this.lastCaptureError ?? 'unknown error'}`,
+    );
   }
 
   async capture(): Promise<Frame | null> {
@@ -235,16 +252,24 @@ export class IosSimulator {
     await mkdir(dir, { recursive: true });
     const file = join(dir, `ios-${randomUUID()}.png`);
     try {
-      const res = await this.run(['xcrun', 'simctl', 'io', this.device.udid, 'screenshot', file], 15_000);
-      if (res.code !== 0) return null;
+      const res = await this.run(['xcrun', 'simctl', 'io', this.device.udid, 'screenshot', file], 30_000);
+      if (res.code !== 0) {
+        this.lastCaptureError = `simctl screenshot failed (exit ${res.code}): ${tail(res.stderr || decode(res.stdout)) || 'no output'}`;
+        return null;
+      }
       let data: Uint8Array;
       try {
         data = new Uint8Array(await readFile(file));
-      } catch {
+      } catch (error) {
+        this.lastCaptureError = `screenshot file could not be read: ${errorMessage(error)}`;
         return null;
       }
       const size = pngSize(data);
-      if (!size) return null;
+      if (!size) {
+        this.lastCaptureError = `screenshot is not a valid PNG (${data.length} bytes)`;
+        return null;
+      }
+      this.lastCaptureError = null;
       this.currentFrame = { mime: 'image/png', data, width: size.width, height: size.height };
       return this.currentFrame;
     } finally {

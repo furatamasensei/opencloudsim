@@ -27,7 +27,9 @@ jobs:
     name: Native iOS Simulator smoke (macOS)
     # Public repo: standard macOS runner minutes are free. This job only proves the
     # real simctl path (boot -> screenshot -> frame) works; it is not a hosted node.
-    runs-on: macos-latest
+    # Pinned to macos-15: macos-26 arm64 has an intermittent simctl screenshot
+    # "Timeout waiting for screen surfaces" bug (actions/runner-images#13830).
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
