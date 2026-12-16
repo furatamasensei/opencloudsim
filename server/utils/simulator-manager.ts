@@ -442,6 +442,10 @@ export class SimulatorManager {
           this.videoActive = true;
           this.broadcast({ type: 'video-config', codec });
         },
+        onMeta: (meta) => {
+          if (this.video !== streamer) return;
+          this.broadcast({ type: 'video-meta', screen: meta.screen, aspect: meta.aspect });
+        },
         onAccessUnit: (unit) => {
           if (this.video !== streamer) return;
           this.videoActive = true;

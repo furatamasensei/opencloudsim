@@ -100,6 +100,8 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 | `IOS_VIDEO_FPS` | `30` | `idb video-stream` frame rate |
 | `IOS_VIDEO_SCALE` | `0.5` | Scale factor for streamed video (0-1) |
 | `IOS_VIDEO_QUALITY` | `0.4` | H.264 compression quality (0-1) |
+| `IOS_CAPTURE` | on | Set to `0` to skip the native Swift capture helper and use `idb video-stream` |
+| `IOS_CAPTURE_BIN` | auto | Path to the native capture helper (defaults to `opencloudsim-capture` on PATH) |
 
 ## Limits / untested
 

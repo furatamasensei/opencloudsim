@@ -132,6 +132,14 @@ jobs:
             exit 1
           fi
           "$HOME/.local/idb/idb_companion" --version || true
+      - name: Build native capture helper (best effort)
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          mkdir -p "$HOME/bin"
+          swiftc -O native/simulator-capture.swift -o "$HOME/bin/opencloudsim-capture" \
+            -framework ScreenCaptureKit -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework Foundation
+          test -x "$HOME/bin/opencloudsim-capture" && ls -la "$HOME/bin/opencloudsim-capture"
       - name: Run live simulator session
         env:
           SESSION_MINUTES: ${{ inputs.minutes }}

@@ -42,6 +42,8 @@ export const useSimulatorStore = defineStore('simulator', () => {
   const device = ref<SimulatorStateMessage['device']>(null);
   const frame = ref<{ src: string; width: number; height: number } | null>(null);
   const deviceAspect = ref<number | null>(null);
+  /** Device screen rect inside the video frame; full frame unless the capture reports a bezel. */
+  const videoScreen = ref<[number, number, number, number]>([0, 0, 1, 1]);
   const overlayText = ref('Starting iOS Simulator…');
   const overlayVisible = ref(true);
   const spinning = ref(true);
@@ -69,6 +71,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let awaitingKey = true;
   let lastInputSentAt = 0;
   let inputSocket: WebSocket | null = null;
+  let stateAspect: number | null = null;
   let lastDecodedAt = 0;
   let drawnFrames = 0;
   let gapSum = 0;
@@ -107,7 +110,13 @@ export const useSimulatorStore = defineStore('simulator', () => {
     }
   }
 
+  function resetVideoMeta() {
+    videoScreen.value = [0, 0, 1, 1];
+    if (stateAspect) deviceAspect.value = stateAspect;
+  }
+
   function stopVideo() {
+    resetVideoMeta();
     closeDecoder();
     hasVideo.value = false;
   }
@@ -199,7 +208,10 @@ export const useSimulatorStore = defineStore('simulator', () => {
     state.value = msg.state;
     error.value = msg.error;
     device.value = msg.device;
-    if (msg.width > 0 && msg.height > 0) deviceAspect.value = msg.width / msg.height;
+    if (msg.width > 0 && msg.height > 0) {
+      stateAspect = msg.width / msg.height;
+      if (videoScreen.value[2] === 1 && videoScreen.value[3] === 1) deviceAspect.value = stateAspect;
+    }
     const name = msg.device ? msg.device.name : 'iOS Simulator';
     if (msg.state === 'running') {
       if (!frame.value && !hasVideo.value) showOverlay(`Running ${name}…`, true);
@@ -269,7 +281,15 @@ export const useSimulatorStore = defineStore('simulator', () => {
       else if (msg.type === 'frame') showFrame(msg as FramePayload);
       else if (msg.type === 'video-config') {
         console.info('[ocs:video] config', String(msg.codec));
+        resetVideoMeta();
         configureVideo(String(msg.codec));
+      } else if (msg.type === 'video-meta') {
+        const screen = msg.screen;
+        if (typeof msg.aspect === 'number' && msg.aspect > 0) deviceAspect.value = msg.aspect;
+        if (Array.isArray(screen) && screen.length === 4) {
+          videoScreen.value = [Number(screen[0]), Number(screen[1]), Number(screen[2]), Number(screen[3])];
+          console.info('[ocs:video] screen rect', JSON.stringify(videoScreen.value));
+        }
       } else if (msg.type === 'video-stop') stopVideo();
       else if (msg.type === 'input-ack') {
         const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
@@ -346,6 +366,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
     connect,
     disconnect,
     setCanvas,
+    videoScreen,
     touchDown,
     touchMove,
     touchUp,

@@ -19,6 +19,8 @@ let drag: {
   sentY: number;
   sentAt: number;
   startedAt: number;
+  rawX: number;
+  rawY: number;
 } | null = null;
 // Instant press dot drawn locally: the screen itself arrives one tunnel trip later.
 const pressDot = ref({ visible: false, x: 0, y: 0 });
@@ -36,6 +38,16 @@ function relativePoint(event: PointerEvent) {
   };
 }
 
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** Maps a pointer position on the element into device coordinates, skipping the bezel if present. */
+function devicePoint(raw: { x: number; y: number }) {
+  const [sx, sy, sw, sh] = store.videoScreen;
+  const x = (raw.x - sx) / (sw || 1);
+  const y = (raw.y - sy) / (sh || 1);
+  return { x, y, inside: x >= 0 && x <= 1 && y >= 0 && y <= 1 };
+}
+
 function setDot(x: number, y: number, visible: boolean) {
   pressDot.value = { visible, x: x * 100, y: y * 100 };
 }
@@ -43,48 +55,58 @@ function setDot(x: number, y: number, visible: boolean) {
 function onPointerDown(event: PointerEvent) {
   if (!store.isRunning) return;
   if (event.pointerType === 'mouse' && event.button !== 0) return;
+  const raw = relativePoint(event);
+  const mapped = devicePoint(raw);
+  if (!mapped.inside) return;
   screenEl.value?.setPointerCapture(event.pointerId);
-  const p = relativePoint(event);
   const now = performance.now();
-  drag = { pointerId: event.pointerId, x: p.x, y: p.y, sentX: p.x, sentY: p.y, sentAt: now, startedAt: now };
-  store.touchDown(p.x, p.y);
-  setDot(p.x, p.y, true);
-  console.info('[ocs:pointer] down', JSON.stringify({ x: +p.x.toFixed(3), y: +p.y.toFixed(3), pointerType: event.pointerType, t: Math.round(now) }));
+  drag = { pointerId: event.pointerId, x: mapped.x, y: mapped.y, sentX: mapped.x, sentY: mapped.y, sentAt: now, startedAt: now, rawX: raw.x, rawY: raw.y };
+  store.touchDown(mapped.x, mapped.y);
+  setDot(raw.x, raw.y, true);
+  console.info('[ocs:pointer] down', JSON.stringify({ x: +mapped.x.toFixed(3), y: +mapped.y.toFixed(3), pointerType: event.pointerType, t: Math.round(now) }));
 }
 
 function onPointerMove(event: PointerEvent) {
   if (!drag || drag.pointerId !== event.pointerId) return;
-  const p = relativePoint(event);
-  drag.x = p.x;
-  drag.y = p.y;
-  setDot(p.x, p.y, true);
+  const raw = relativePoint(event);
+  const mapped = devicePoint(raw);
+  const x = clamp01(mapped.x);
+  const y = clamp01(mapped.y);
+  drag.x = x;
+  drag.y = y;
+  drag.rawX = raw.x;
+  drag.rawY = raw.y;
+  setDot(raw.x, raw.y, true);
   const now = performance.now();
   if (now - drag.sentAt < MOVE_INTERVAL_MS) return;
-  if (Math.abs(p.x - drag.sentX) < 0.001 && Math.abs(p.y - drag.sentY) < 0.001) return;
+  if (Math.abs(x - drag.sentX) < 0.001 && Math.abs(y - drag.sentY) < 0.001) return;
   drag.sentAt = now;
-  drag.sentX = p.x;
-  drag.sentY = p.y;
-  store.touchMove(p.x, p.y);
+  drag.sentX = x;
+  drag.sentY = y;
+  store.touchMove(x, y);
 }
 
 function onPointerUp(event: PointerEvent) {
   if (!drag || drag.pointerId !== event.pointerId) return;
   const start = drag;
   drag = null;
-  const end = relativePoint(event);
+  const raw = relativePoint(event);
+  const mapped = devicePoint(raw);
+  const endX = mapped.inside ? mapped.x : start.x;
+  const endY = mapped.inside ? mapped.y : start.y;
   const rect = screenEl.value!.getBoundingClientRect();
-  const moved = Math.hypot((end.x - start.x) * rect.width, (end.y - start.y) * rect.height);
+  const moved = Math.hypot((endX - start.x) * rect.width, (endY - start.y) * rect.height);
   const elapsed = performance.now() - start.startedAt;
-  setDot(end.x, end.y, false);
-  console.info('[ocs:pointer] up', JSON.stringify({ x: +start.x.toFixed(3), y: +start.y.toFixed(3), x2: +end.x.toFixed(3), y2: +end.y.toFixed(3), moved: Math.round(moved), elapsed: Math.round(elapsed) }));
-  store.touchUp(end.x, end.y);
+  setDot(start.rawX, start.rawY, false);
+  console.info('[ocs:pointer] up', JSON.stringify({ x: +start.x.toFixed(3), y: +start.y.toFixed(3), x2: +endX.toFixed(3), y2: +endY.toFixed(3), moved: Math.round(moved), elapsed: Math.round(elapsed) }));
+  store.touchUp(endX, endY);
 }
 
 function onPointerCancel(event: PointerEvent) {
   if (!drag || drag.pointerId !== event.pointerId) return;
   const last = drag;
   drag = null;
-  setDot(last.x, last.y, false);
+  setDot(last.rawX, last.rawY, false);
   store.touchUp(last.x, last.y);
 }
 
