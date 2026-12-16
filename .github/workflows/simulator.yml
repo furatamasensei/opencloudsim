@@ -248,6 +248,12 @@ jobs:
               cat /tmp/tunnel.log
               exit 1
             fi
+            tick=$(( ${tick:-0} + 1 ))
+            if [ $(( tick % 6 )) -eq 0 ]; then
+              echo "--- server log (last lines)"
+              tail -n 12 /tmp/opencloudsim.log || true
+            fi
             sleep 10
           done
           echo "Session duration reached; shutting down."
+          tail -n 60 /tmp/opencloudsim.log || true

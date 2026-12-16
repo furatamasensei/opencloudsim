@@ -417,6 +417,13 @@ export class SimulatorManager {
           const wasActive = this.videoActive;
           this.videoActive = false;
           if (reason) this.log(`video stream stopped: ${reason}`);
+          if (reason) {
+            this.broadcast({
+              type: 'notice',
+              level: 'error',
+              message: `H.264 streaming unavailable (${reason}); showing JPEG frames.`,
+            });
+          }
           if (wasActive) this.broadcast({ type: 'video-stop' });
         },
       },
