@@ -97,10 +97,10 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 | `IOS_FRAME_MAX_EDGE` | `900` | Longest edge of streamed JPEG frames |
 | `IOS_JPEG_QUALITY` | `55` | `sips` JPEG quality (20-100) |
 | `IOS_VIDEO` | on | Set to `0` to disable H.264 streaming and stay on JPEG frames |
-| `IOS_VIDEO_FPS` | `24` | Video frame rate |
+| `IOS_VIDEO_FPS` | `15` | Video frame rate |
 | `IOS_VIDEO_FORMAT` | `mjpeg` | `idb video-stream` format; `mjpeg` avoids H.264 encoder latency, `h264` uses less bandwidth |
-| `IOS_VIDEO_SCALE` | `0.35` | Scale factor for streamed video (0-1) |
-| `IOS_VIDEO_QUALITY` | `0.35` | Video compression quality (0-1) |
+| `IOS_VIDEO_SCALE` | `0.25` | Scale factor for streamed video (0-1) |
+| `IOS_VIDEO_QUALITY` | `0.25` | Video compression quality (0-1) |
 | `IOS_CAPTURE` | on | Set to `0` to skip the native Swift capture helper and use `idb video-stream` |
 | `IOS_CAPTURE_BIN` | auto | Path to the native capture helper (defaults to `opencloudsim-capture` on PATH) |
 

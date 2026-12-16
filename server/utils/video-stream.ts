@@ -45,9 +45,9 @@ export class IdbVideoStreamer {
   private readonly parser: H264AnnexBParser;
   private readonly log: (message: string) => void;
   private requested: { fps: number; scale: number; quality: number; format: VideoFormat } = {
-    fps: 24,
-    scale: 0.35,
-    quality: 0.35,
+    fps: 15,
+    scale: 0.25,
+    quality: 0.25,
     format: 'mjpeg',
   };
   private sawOutput = false;
@@ -138,9 +138,9 @@ export class IdbVideoStreamer {
   }
 
   start(): void {
-    const fps = this.opts.fps ?? Number(process.env.IOS_VIDEO_FPS ?? 24);
-    const scale = this.opts.scaleFactor ?? Number(process.env.IOS_VIDEO_SCALE ?? 0.35);
-    const quality = this.opts.quality ?? Number(process.env.IOS_VIDEO_QUALITY ?? 0.35);
+    const fps = this.opts.fps ?? Number(process.env.IOS_VIDEO_FPS ?? 15);
+    const scale = this.opts.scaleFactor ?? Number(process.env.IOS_VIDEO_SCALE ?? 0.25);
+    const quality = this.opts.quality ?? Number(process.env.IOS_VIDEO_QUALITY ?? 0.25);
     const format: VideoFormat = this.opts.format ?? (process.env.IOS_VIDEO_FORMAT === 'h264' ? 'h264' : 'mjpeg');
     this.requested = { fps, scale, quality, format };
     const capture = this.opts.captureBin !== undefined ? this.opts.captureBin : findCaptureBin();

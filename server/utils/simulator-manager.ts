@@ -314,7 +314,7 @@ export class SimulatorManager {
       subscribers: this.subscribers.size,
       videoActive: this.videoActive,
       videoRestarts: this.videoRestarts,
-      videoFps: this.videoFps ?? 24,
+      videoFps: this.videoFps ?? 15,
       videoStopReason: this.videoStopReason,
       ausPerSecond: this.videoBuckets,
       lastCaptureMs: this.sim?.lastCaptureMs ?? 0,
@@ -325,7 +325,7 @@ export class SimulatorManager {
   }
 
   /** Handles raw input from a browser. Invalid input is ignored; device errors become notices. */
-  input(raw: unknown): void {
+  input(raw: unknown, cid?: unknown): void {
     if (this.state !== 'running') return;
     const event = parseSimInput(raw);
     if (!event) {
@@ -351,14 +351,14 @@ export class SimulatorManager {
         const ms = Date.now() - receivedAt;
         if (quiet) return;
         this.log(`input done ${kind} in ${ms}ms`);
-        this.broadcast({ type: 'input-ack', ok: true, kind, ms });
+        this.broadcast({ type: 'input-ack', ok: true, kind, ms, cid });
       })
       .catch((error) => {
         const ms = Date.now() - receivedAt;
         const message = errorMessage(error);
         this.log(`input failed ${kind} in ${ms}ms: ${message}`);
         this.broadcast({ type: 'notice', level: 'error', message });
-        this.broadcast({ type: 'input-ack', ok: false, kind, ms, error: message });
+        this.broadcast({ type: 'input-ack', ok: false, kind, ms, error: message, cid });
       });
   }
 

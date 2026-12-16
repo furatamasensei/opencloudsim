@@ -76,7 +76,9 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let stateAspect: number | null = null;
   let lastDecodedAt = 0;
   let drawnFrames = 0;
-  let currentVideoFps = 24;
+  let currentVideoFps = 15;
+  let nextInputId = 1;
+  let lastInputCid = 0;
   let fastAckStreak = 0;
   let gapSum = 0;
   let gapMax = 0;
@@ -287,11 +289,14 @@ export const useSimulatorStore = defineStore('simulator', () => {
     // Drag samples are streamed at ~50 Hz: keep them out of the log and off the ack timer.
     const isMove = event.type === 'touch' && event.action === 'move';
     if (target && target.readyState === WebSocket.OPEN) {
+      let cid: number | undefined;
       if (!isMove) {
+        cid = nextInputId++;
+        lastInputCid = cid;
         lastInputSentAt = performance.now();
         console.info('[ocs:input] send', JSON.stringify(event));
       }
-      target.send(JSON.stringify({ type: 'input', event }));
+      target.send(JSON.stringify({ type: 'input', event, cid }));
     } else {
       console.info('[ocs:input] dropped (socket not open)', JSON.stringify(event));
     }
@@ -349,9 +354,10 @@ export const useSimulatorStore = defineStore('simulator', () => {
         }
       } else if (msg.type === 'video-stop') stopVideo();
       else if (msg.type === 'input-ack') {
+        if (msg.cid !== lastInputCid) return;
         const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
         console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
-        // Adaptive video rate: on a congested link the 60fps stream queues ahead of input.
+        // Adaptive video rate: on a congested link the stream queues ahead of input.
         const requestFps = (fps: number) => {
           currentVideoFps = fps;
           fastAckStreak = 0;
@@ -359,11 +365,11 @@ export const useSimulatorStore = defineStore('simulator', () => {
           if (input && input.readyState === WebSocket.OPEN) input.send(JSON.stringify({ type: 'video-fps', fps }));
           console.info('[ocs:video] adapting fps ->', fps);
         };
-        if (roundtrip > 1200 && currentVideoFps > 6) requestFps(6);
-        else if (roundtrip > 700 && currentVideoFps > 12) requestFps(12);
-        else if (roundtrip > 0 && roundtrip < 300 && currentVideoFps < 24) {
-          if (++fastAckStreak >= 6) requestFps(24);
-        } else if (roundtrip >= 300) {
+        if (roundtrip > 1400 && currentVideoFps > 4) requestFps(4);
+        else if (roundtrip > 800 && currentVideoFps > 8) requestFps(8);
+        else if (roundtrip > 0 && roundtrip < 500 && currentVideoFps < 15) {
+          if (++fastAckStreak >= 6) requestFps(15);
+        } else if (roundtrip >= 500) {
           fastAckStreak = 0;
         }
       } else if (msg.type === 'video-produced') {

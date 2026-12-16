@@ -46,13 +46,13 @@ export default defineWebSocketHandler({
   },
   message(peer, message) {
     const manager = getSimulatorManager();
-    let payload: { type?: unknown; event?: unknown };
+    let payload: { type?: unknown; event?: unknown; cid?: unknown; fps?: unknown };
     try {
       payload = JSON.parse(message.text());
     } catch {
       return;
     }
-    if (payload.type === 'input') manager.input(payload.event);
+    if (payload.type === 'input') manager.input(payload.event, payload.cid);
   },
   close(peer) {
     const statsTimer = peer.context.statsTimer;
