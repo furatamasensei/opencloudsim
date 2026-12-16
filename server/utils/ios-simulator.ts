@@ -10,6 +10,10 @@ import { IdbInputWorker, resolveIdbPython, writeWorkerScript } from './idb-worke
 
 export type Platform = NodeJS.Platform;
 
+/** Points between HID touch samples during a swipe. Each sample costs ~70ms of simulator HID
+ *  dispatch on a CI runner, so a fine 10pt step made every swipe take ~2s. */
+const SWIPE_DELTA = 40;
+
 export interface SimDevice {
   udid: string;
   name: string;
@@ -458,7 +462,7 @@ export class IosSimulator {
     const worker = await this.ensureWorker().catch(() => null);
     if (worker) {
       try {
-        await worker.send({ cmd: 'swipe', x1, y1, x2, y2, duration: Number(seconds), delta: 10 });
+        await worker.send({ cmd: 'swipe', x1, y1, x2, y2, duration: Number(seconds), delta: SWIPE_DELTA });
         return;
       } catch {
         this.resetWorker();
@@ -475,7 +479,7 @@ export class IosSimulator {
         '--duration',
         seconds,
         '--delta',
-        '10',
+        String(SWIPE_DELTA),
       ]),
       20_000,
     );
