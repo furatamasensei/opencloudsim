@@ -13,9 +13,13 @@ export default defineWebSocketHandler({
     };
     const statsTimer = setInterval(() => {
       if (!stats.bytes) return;
-      console.log(
-        `[opencloudsim] video out ${Math.round(stats.bytes / 5 / 1024)} KB/s, socket buffer max ${Math.round(stats.maxBuffered / 1024)} KB`,
-      );
+      const kbpsOut = Math.round(stats.bytes / 5 / 1024);
+      const bufferKb = Math.round(stats.maxBuffered / 1024);
+      console.log(`[opencloudsim] video out ${kbpsOut} KB/s, socket buffer max ${bufferKb} KB`);
+      // Same numbers in the browser console: the job log is unreadable while the session runs.
+      try {
+        peer.send(JSON.stringify({ type: 'video-stats', kbpsOut, bufferKb }));
+      } catch {}
       stats.bytes = 0;
       stats.maxBuffered = 0;
     }, 5000);

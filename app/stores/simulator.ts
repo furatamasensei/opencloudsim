@@ -70,6 +70,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let lastInputSentAt = 0;
   let inputSocket: WebSocket | null = null;
   let lastDecodedAt = 0;
+  let drawnFrames = 0;
   let gapSum = 0;
   let gapMax = 0;
   let gapCount = 0;
@@ -127,6 +128,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
                 canvas.height = decoded.displayHeight;
               }
               ctx.drawImage(decoded, 0, 0);
+              drawnFrames++;
               const now = performance.now();
               if (lastDecodedAt > 0) {
                 const gap = now - lastDecodedAt;
@@ -268,6 +270,9 @@ export const useSimulatorStore = defineStore('simulator', () => {
       else if (msg.type === 'input-ack') {
         const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
         console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
+      } else if (msg.type === 'video-stats') {
+        console.info('[ocs:video] transport', `out=${String(msg.kbpsOut)}KB/s`, `buffer=${String(msg.bufferKb)}KB`, `drawn=${drawnFrames}`);
+        drawnFrames = 0;
       } else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
     };
 
