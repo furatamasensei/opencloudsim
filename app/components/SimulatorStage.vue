@@ -8,9 +8,8 @@ const { frameSrc, hasFrame, hasVideo, overlayVisible, spinning, overlayText, asp
 
 const screenEl = ref<HTMLElement | null>(null);
 const canvasEl = ref<HTMLCanvasElement | null>(null);
-// Drag samples at most every 20 ms (50 Hz): enough for iOS to track the finger smoothly
-// without flooding the tunnel.
-const MOVE_INTERVAL_MS = 20;
+// Drag samples at most every 16 ms (~60 Hz) to match the video frame rate.
+const MOVE_INTERVAL_MS = 16;
 let drag: {
   pointerId: number;
   x: number;

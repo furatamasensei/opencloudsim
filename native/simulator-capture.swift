@@ -132,7 +132,13 @@ final class FrameEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
       out.append(contentsOf: UnsafeBufferPointer(start: start, count: nalLength))
       offset += 4 + nalLength
     }
-    if !out.isEmpty { writeOut(out) }
+    if out.isEmpty { return }
+    // Length-prefixed access unit: lets the server forward each frame without waiting for the next one.
+    var framed = Data()
+    let length = UInt32(out.count).bigEndian
+    withUnsafeBytes(of: &length) { framed.append(contentsOf: $0) }
+    framed.append(out)
+    writeOut(framed)
   }
 
   private func isNotSync(_ sb: CMSampleBuffer) -> Bool {
@@ -176,7 +182,7 @@ func findSimulatorWindow() async -> SCWindow? {
   return nil
 }
 
-var fps = 30
+var fps = 60
 var scale = 0.5
 var bitrate = 400_000
 let args = CommandLine.arguments

@@ -50,20 +50,44 @@ export class IdbVideoStreamer {
     private readonly opts: { fps?: number; scaleFactor?: number; quality?: number; captureBin?: string | null } = {},
   ) {
     this.log = log;
-    this.parser = new H264AnnexBParser((unit) => {
-      if (this.stopped) return;
-      if (unit.codec && unit.codec !== this.lastCodec) {
-        this.lastCodec = unit.codec;
-        this.handlers.onConfig(unit.codec);
+    this.parser = new H264AnnexBParser((unit) => this.handleUnit(unit));
+  }
+
+  private handleUnit(unit: VideoAccessUnit): void {
+    if (this.stopped) return;
+    if (unit.codec && unit.codec !== this.lastCodec) {
+      this.lastCodec = unit.codec;
+      this.handlers.onConfig(unit.codec);
+    }
+    this.handlers.onAccessUnit(unit);
+  }
+
+  private captureBuffer: Buffer = Buffer.alloc(0);
+
+  /** Native helper frames each access unit as [u32 length][Annex B bytes]. */
+  private pushCaptureBytes(chunk: Buffer): void {
+    this.captureBuffer = this.captureBuffer.length ? Buffer.concat([this.captureBuffer, chunk]) : Buffer.from(chunk);
+    for (;;) {
+      if (this.captureBuffer.length < 4) return;
+      const length = this.captureBuffer.readUInt32BE(0);
+      if (length === 0) {
+        this.captureBuffer = this.captureBuffer.subarray(4);
+        continue;
       }
-      this.handlers.onAccessUnit(unit);
-    });
+      if (this.captureBuffer.length < 4 + length) return;
+      const frame = this.captureBuffer.subarray(4, 4 + length);
+      this.captureBuffer = this.captureBuffer.subarray(4 + length);
+      // One complete access unit per frame: parse it now instead of holding it for the next NAL.
+      const parser = new H264AnnexBParser((unit) => this.handleUnit(unit));
+      parser.push(frame);
+      parser.flush();
+    }
   }
 
   start(): void {
-    // 30fps keeps frame age near one frame interval and 0.5 scale keeps text legible; measured
-    // throughput is ~50 KB/s, well under the tunnel's capacity.
-    const fps = this.opts.fps ?? Number(process.env.IOS_VIDEO_FPS ?? 30);
+    // 60fps halves the wait for the next frame after input; 0.5 scale keeps text legible and
+    // throughput stays well under the tunnel's capacity.
+    const fps = this.opts.fps ?? Number(process.env.IOS_VIDEO_FPS ?? 60);
     const scale = this.opts.scaleFactor ?? Number(process.env.IOS_VIDEO_SCALE ?? 0.5);
     const quality = this.opts.quality ?? Number(process.env.IOS_VIDEO_QUALITY ?? 0.4);
     this.requested = { fps, scale, quality };
@@ -89,7 +113,7 @@ export class IdbVideoStreamer {
     this.sawOutput = false;
     proc.stdout.on('data', (chunk: Buffer) => {
       this.sawOutput = true;
-      this.parser.push(chunk);
+      this.pushCaptureBytes(chunk);
     });
     let pending = '';
     let stderrTail = '';
@@ -127,7 +151,7 @@ export class IdbVideoStreamer {
       this.proc = null;
       const detail = stderrTail.trim().split('\n').slice(-2).join(' ').slice(-200);
       this.log(`native capture exited (code=${code} signal=${signal ?? 'none'}): ${detail}; using idb video-stream`);
-      if (this.sawOutput) this.parser.flush();
+      this.captureBuffer = Buffer.alloc(0);
       this.fallbackToIdb();
     });
   }
