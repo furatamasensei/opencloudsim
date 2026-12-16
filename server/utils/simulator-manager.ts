@@ -114,6 +114,7 @@ export class SimulatorManager {
   private videoBucketTimer: ReturnType<typeof setInterval> | null = null;
   /** Live diagnostics: how often the video pipeline restarts and what it produces. */
   private videoRestarts = 0;
+  private videoFps: number | null = null;
   private videoStopReason = '';
   private videoBuckets: number[] = [];
   private readonly subscribers = new Set<SimulatorSubscriber>();
@@ -313,6 +314,7 @@ export class SimulatorManager {
       subscribers: this.subscribers.size,
       videoActive: this.videoActive,
       videoRestarts: this.videoRestarts,
+      videoFps: this.videoFps ?? 60,
       videoStopReason: this.videoStopReason,
       ausPerSecond: this.videoBuckets,
       lastCaptureMs: this.sim?.lastCaptureMs ?? 0,
@@ -487,9 +489,19 @@ export class SimulatorManager {
         },
       },
       this.log,
+      this.videoFps ? { fps: this.videoFps } : {},
     );
     this.video = streamer;
     streamer.start();
+  }
+
+  /** Client-driven video rate: drop frame rate when input round-trips climb on slow links. */
+  setVideoFps(fps: number): void {
+    const clamped = Math.min(60, Math.max(10, Math.round(fps)));
+    if (this.videoFps === clamped) return;
+    this.videoFps = clamped;
+    this.log(`video fps set to ${clamped}`);
+    if (this.video && this.subscribers.size > 0) this.restartVideo();
   }
 
   private stopVideo(notify: boolean): void {
