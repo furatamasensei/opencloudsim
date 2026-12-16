@@ -98,7 +98,7 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 | `IOS_JPEG_QUALITY` | `55` | `sips` JPEG quality (20-100) |
 | `IOS_VIDEO` | on | Set to `0` to disable H.264 streaming and stay on JPEG frames |
 | `IOS_VIDEO_FPS` | `60` | Video frame rate |
-| `IOS_VIDEO_FORMAT` | `mjpeg` | `idb video-stream` format: `mjpeg` (low latency) or `h264` |
+| `IOS_VIDEO_FORMAT` | `h264` | `idb video-stream` format; `mjpeg` is opt-in (much higher bandwidth) |
 | `IOS_VIDEO_SCALE` | `0.5` | Scale factor for streamed video (0-1) |
 | `IOS_VIDEO_QUALITY` | `0.4` | H.264 compression quality (0-1) |
 | `IOS_CAPTURE` | on | Set to `0` to skip the native Swift capture helper and use `idb video-stream` |

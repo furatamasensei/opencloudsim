@@ -141,7 +141,7 @@ export class IdbVideoStreamer {
     const fps = this.opts.fps ?? Number(process.env.IOS_VIDEO_FPS ?? 60);
     const scale = this.opts.scaleFactor ?? Number(process.env.IOS_VIDEO_SCALE ?? 0.5);
     const quality = this.opts.quality ?? Number(process.env.IOS_VIDEO_QUALITY ?? 0.4);
-    const format: VideoFormat = this.opts.format ?? (process.env.IOS_VIDEO_FORMAT === 'h264' ? 'h264' : 'mjpeg');
+    const format: VideoFormat = this.opts.format ?? (process.env.IOS_VIDEO_FORMAT === 'mjpeg' ? 'mjpeg' : 'h264');
     this.requested = { fps, scale, quality, format };
     const capture = this.opts.captureBin !== undefined ? this.opts.captureBin : findCaptureBin();
     if (capture) {
