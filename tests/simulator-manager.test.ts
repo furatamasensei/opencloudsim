@@ -77,6 +77,10 @@ describe('parseSimInput', () => {
       durationMs: 300,
     });
     expect(parseSimInput({ type: 'touch', action: 'swipe', x: 0, y: 1, x2: 2, y2: 0 })).toBeNull();
+    expect(parseSimInput({ type: 'touch', action: 'down', x: 0.4, y: 0.6 })).toEqual({ type: 'touch', action: 'down', x: 0.4, y: 0.6 });
+    expect(parseSimInput({ type: 'touch', action: 'move', x: 0.4, y: 0.6 })).toEqual({ type: 'touch', action: 'move', x: 0.4, y: 0.6 });
+    expect(parseSimInput({ type: 'touch', action: 'up', x: 0.4, y: 0.6 })).toEqual({ type: 'touch', action: 'up', x: 0.4, y: 0.6 });
+    expect(parseSimInput({ type: 'touch', action: 'move', x: -0.1, y: 0.6 })).toBeNull();
     expect(parseSimInput({ type: 'text', text: ' hi\nthere ' })).toEqual({ type: 'text', text: 'hi there' });
     expect(parseSimInput({ type: 'text', text: '   ' })).toBeNull();
     expect(parseSimInput(null)).toBeNull();

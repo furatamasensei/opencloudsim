@@ -38,6 +38,9 @@ export type ExecFn = (cmd: string[], timeoutMs?: number) => Promise<ExecResult>;
 
 export type SimInput =
   | { type: 'touch'; action: 'tap'; x: number; y: number }
+  | { type: 'touch'; action: 'down'; x: number; y: number }
+  | { type: 'touch'; action: 'move'; x: number; y: number }
+  | { type: 'touch'; action: 'up'; x: number; y: number }
   | {
       type: 'touch';
       action: 'swipe';
@@ -421,6 +424,9 @@ export class IosSimulator {
     return this.workerPromise;
   }
 
+  /** True when touch down fell back to a one-shot CLI tap, so its move/up are skipped. */
+  private fallbackTap = false;
+
   async input(event: SimInput): Promise<void> {
     const idb = this.idbPath;
     if (!idb) {
@@ -450,6 +456,29 @@ export class IosSimulator {
     if (!pixels) throw new Error('No simulator frame captured yet');
     const divisor = this.idbDivisor(pixels.height);
     const coord = (value: number, max: number) => this.idbCoordinate(value, max, divisor);
+
+    if (event.action === 'down' || event.action === 'move' || event.action === 'up') {
+      const x = coord(event.x, pixels.width);
+      const y = coord(event.y, pixels.height);
+      const worker = await this.ensureWorker().catch(() => null);
+      if (worker) {
+        try {
+          await worker.send({ cmd: event.action, x, y });
+          return;
+        } catch {
+          this.resetWorker();
+        }
+      }
+      // No worker: approximate a click with a one-shot CLI tap on press and drop the rest.
+      if (event.action === 'down') {
+        this.fallbackTap = true;
+        const res = await this.run(withUdid(['ui', 'tap', String(x), String(y)]), 15_000);
+        if (res.code !== 0) throw new Error(tail(res.stderr || decode(res.stdout)) || 'idb tap failed');
+        return;
+      }
+      if (event.action === 'up') this.fallbackTap = false;
+      return;
+    }
 
     if (event.action === 'tap') {
       const x = coord(event.x, pixels.width);

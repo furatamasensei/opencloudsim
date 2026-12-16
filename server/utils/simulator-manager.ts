@@ -63,6 +63,13 @@ export function parseSimInput(raw: unknown): SimInput | null {
     if (r.action === 'tap' && unit(r.x) && unit(r.y)) {
       return { type: 'touch', action: 'tap', x: r.x, y: r.y };
     }
+    if ((r.action === 'down' || r.action === 'move' || r.action === 'up') && unit(r.x) && unit(r.y)) {
+      return r.action === 'down'
+        ? { type: 'touch', action: 'down', x: r.x, y: r.y }
+        : r.action === 'move'
+          ? { type: 'touch', action: 'move', x: r.x, y: r.y }
+          : { type: 'touch', action: 'up', x: r.x, y: r.y };
+    }
     if (r.action === 'swipe' && unit(r.x) && unit(r.y) && unit(r.x2) && unit(r.y2)) {
       const durationMs =
         typeof r.durationMs === 'number' && Number.isFinite(r.durationMs)
@@ -321,8 +328,10 @@ export class SimulatorManager {
       return;
     }
     const kind = event.type === 'touch' ? `touch:${event.action}` : event.type;
+    // Drag samples stream at up to 50 Hz: log and acknowledge only the press and release.
+    const quiet = event.type === 'touch' && event.action === 'move';
     const receivedAt = Date.now();
-    this.log(`input received ${kind} ${JSON.stringify(event).slice(0, 160)}`);
+    if (!quiet) this.log(`input received ${kind} ${JSON.stringify(event).slice(0, 160)}`);
     if (this.node) {
       try {
         this.node({ type: 'input', event });
@@ -335,6 +344,7 @@ export class SimulatorManager {
       .input(event)
       .then(() => {
         const ms = Date.now() - receivedAt;
+        if (quiet) return;
         this.log(`input done ${kind} in ${ms}ms`);
         this.broadcast({ type: 'input-ack', ok: true, kind, ms });
       })

@@ -212,12 +212,16 @@ export const useSimulatorStore = defineStore('simulator', () => {
     }
   }
 
-  function send(event: unknown) {
+  function send(event: Record<string, unknown>) {
     // The input socket is separate so a tap never queues behind video frames.
     const target = inputSocket && inputSocket.readyState === WebSocket.OPEN ? inputSocket : socket;
+    // Drag samples are streamed at ~50 Hz: keep them out of the log and off the ack timer.
+    const isMove = event.type === 'touch' && event.action === 'move';
     if (target && target.readyState === WebSocket.OPEN) {
-      lastInputSentAt = performance.now();
-      console.info('[ocs:input] send', JSON.stringify(event));
+      if (!isMove) {
+        lastInputSentAt = performance.now();
+        console.info('[ocs:input] send', JSON.stringify(event));
+      }
       target.send(JSON.stringify({ type: 'input', event }));
     } else {
       console.info('[ocs:input] dropped (socket not open)', JSON.stringify(event));
@@ -309,22 +313,21 @@ export const useSimulatorStore = defineStore('simulator', () => {
     } catch {}
   }
 
-  function tap(x: number, y: number) {
+  // Live touch stream: press goes out on pointerdown, drag samples follow the pointer, release
+  // lifts on pointerup. iOS sees a real gesture instead of a replayed swipe after the fact.
+  function touchDown(x: number, y: number) {
     if (!isRunning.value) return;
-    send({ type: 'touch', action: 'tap', x: clampUnit(x), y: clampUnit(y) });
+    send({ type: 'touch', action: 'down', x: clampUnit(x), y: clampUnit(y) });
   }
 
-  function swipe(x: number, y: number, x2: number, y2: number, durationMs: number) {
+  function touchMove(x: number, y: number) {
     if (!isRunning.value) return;
-    send({
-      type: 'touch',
-      action: 'swipe',
-      x: clampUnit(x),
-      y: clampUnit(y),
-      x2: clampUnit(x2),
-      y2: clampUnit(y2),
-      durationMs: Math.round(Math.min(1200, Math.max(150, durationMs))),
-    });
+    send({ type: 'touch', action: 'move', x: clampUnit(x), y: clampUnit(y) });
+  }
+
+  function touchUp(x: number, y: number) {
+    if (!isRunning.value) return;
+    send({ type: 'touch', action: 'up', x: clampUnit(x), y: clampUnit(y) });
   }
 
   return {
@@ -343,7 +346,8 @@ export const useSimulatorStore = defineStore('simulator', () => {
     connect,
     disconnect,
     setCanvas,
-    tap,
-    swipe,
+    touchDown,
+    touchMove,
+    touchUp,
   };
 });

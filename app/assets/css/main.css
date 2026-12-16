@@ -58,6 +58,17 @@ body {
   -webkit-user-drag: none;
 }
 
+.press-dot {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
 .overlay {
   position: absolute;
   inset: 0;

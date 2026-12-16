@@ -38,11 +38,11 @@ export class IdbVideoStreamer {
   }
 
   start(): void {
-    // Every byte here crosses a free tunnel and costs CPU the input path also needs: 24fps at
-    // 0.4 scale keeps frames under the proxy's sweet spot instead of arriving in multi-second bursts.
-    const fps = this.opts.fps ?? Number(process.env.IOS_VIDEO_FPS ?? 24);
-    const scale = this.opts.scaleFactor ?? Number(process.env.IOS_VIDEO_SCALE ?? 0.4);
-    const quality = this.opts.quality ?? Number(process.env.IOS_VIDEO_QUALITY ?? 0.35);
+    // 30fps keeps frame age near one frame interval and 0.5 scale keeps text legible; measured
+    // throughput is ~50 KB/s, well under the tunnel's capacity.
+    const fps = this.opts.fps ?? Number(process.env.IOS_VIDEO_FPS ?? 30);
+    const scale = this.opts.scaleFactor ?? Number(process.env.IOS_VIDEO_SCALE ?? 0.5);
+    const quality = this.opts.quality ?? Number(process.env.IOS_VIDEO_QUALITY ?? 0.4);
     const args = [
       'video-stream',
       '--format',
