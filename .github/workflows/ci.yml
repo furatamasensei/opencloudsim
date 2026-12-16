@@ -45,3 +45,10 @@ jobs:
         env:
           IOS_BOOT_TIMEOUT_MS: '420000'
         run: bun run test:ios
+      - name: Upload simulator frame
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-smoke
+          path: artifacts/ios-simulator-smoke.png
+          if-no-files-found: ignore
