@@ -1,0 +1,23 @@
+name: Build node DMG (macOS)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Build DMG
+        run: bash scripts/package-node-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opencloudsim-node-dmg
+          path: dist/opencloudsim-node-arm64.dmg
+          if-no-files-found: error
