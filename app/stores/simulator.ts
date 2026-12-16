@@ -68,6 +68,8 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let ctx: CanvasRenderingContext2D | null = null;
   let decoder: VideoDecoder | null = null;
   let decoderReady = false;
+  let jpegBusy = false;
+  let pendingJpeg: Uint8Array | null = null;
   let awaitingKey = true;
   let lastInputSentAt = 0;
   let inputSocket: WebSocket | null = null;
@@ -122,6 +124,15 @@ export const useSimulatorStore = defineStore('simulator', () => {
   }
 
   function configureVideo(codec: string) {
+    if (codec === 'mjpeg') {
+      closeDecoder();
+      decoderReady = false;
+      awaitingKey = false;
+      pendingJpeg = null;
+      console.info('[ocs:video] config mjpeg');
+      return;
+    }
+    pendingJpeg = null;
     if (typeof VideoDecoder === 'undefined') {
       console.warn('[opencloudsim] WebCodecs VideoDecoder is unavailable; keeping screenshot frames.');
       return;
@@ -176,8 +187,52 @@ export const useSimulatorStore = defineStore('simulator', () => {
     }
   }
 
+  function queueJpeg(bytes: Uint8Array) {
+    pendingJpeg = bytes;
+    if (!jpegBusy) void pumpJpeg();
+  }
+
+  // MJPEG frames are complete images: always draw the newest, dropping any that piled up.
+  async function pumpJpeg() {
+    jpegBusy = true;
+    try {
+      while (pendingJpeg) {
+        const data = pendingJpeg;
+        pendingJpeg = null;
+        try {
+          const bmp = await createImageBitmap(new Blob([data as unknown as BlobPart], { type: 'image/jpeg' }));
+          try {
+            if (canvas && ctx) {
+              if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+                canvas.width = bmp.width;
+                canvas.height = bmp.height;
+              }
+              ctx.drawImage(bmp, 0, 0);
+              drawnFrames++;
+              hasVideo.value = true;
+              overlayVisible.value = false;
+              spinning.value = false;
+              frame.value = null;
+            }
+          } finally {
+            bmp.close();
+          }
+        } catch (err) {
+          console.warn('[opencloudsim] JPEG frame decode failed:', err);
+        }
+      }
+    } finally {
+      jpegBusy = false;
+    }
+  }
+
   function handleVideoChunk(buffer: ArrayBuffer) {
     const bytes = new Uint8Array(buffer);
+    if (bytes.length < 1) return;
+    if (bytes[0] === 2) {
+      queueJpeg(bytes.subarray(1));
+      return;
+    }
     if (bytes.length < 2 || bytes[0] !== 1) return;
     const dec = decoder;
     if (!dec || !decoderReady) return;

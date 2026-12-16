@@ -444,6 +444,16 @@ export class SimulatorManager {
           this.videoActive = true;
           this.broadcast({ type: 'video-config', codec });
         },
+        onJpeg: (jpeg) => {
+          if (this.video !== streamer) return;
+          this.videoActive = true;
+          const out = new Uint8Array(jpeg.length + 1);
+          out[0] = 2;
+          out.set(jpeg, 1);
+          stats.current++;
+          stats.bytes += out.length;
+          this.broadcast(out);
+        },
         onMeta: (meta) => {
           if (this.video !== streamer) return;
           this.broadcast({ type: 'video-meta', screen: meta.screen, aspect: meta.aspect });

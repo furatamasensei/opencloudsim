@@ -1,6 +1,6 @@
-// Long-lived video source for the simulator's display. Prefers the native Swift capture helper
-// (ScreenCaptureKit + VideoToolbox), and falls back to `idb video-stream --format h264` when it is
-// absent or fails, so a runner without the helper still streams real frames.
+// Long-lived video source for the simulator's display. Prefers MJPEG frames from `idb video-stream`
+// (no inter-frame reordering, so latency stays low), falls back to H.264, and can also use the
+// optional native Swift capture helper when present.
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,16 +8,21 @@ import type { Readable } from 'node:stream';
 import { H264AnnexBParser, type VideoAccessUnit } from './h264';
 
 type VideoProcess = ChildProcessByStdio<null, Readable, Readable>;
+type VideoFormat = 'h264' | 'mjpeg';
 
 export interface VideoStreamHandlers {
   onConfig: (codec: string) => void;
   onAccessUnit: (unit: VideoAccessUnit) => void;
+  /** Complete JPEG frame when streaming MJPEG. */
+  onJpeg?: (jpeg: Uint8Array) => void;
   onStop: (reason: string) => void;
   /** Normalized device-screen rect inside the captured window plus the window's aspect ratio. */
   onMeta?: (meta: { screen: [number, number, number, number]; aspect: number }) => void;
 }
 
 const CAPTURE_BIN_NAME = 'opencloudsim-capture';
+const JPEG_SOI = Buffer.from([0xff, 0xd8]);
+const JPEG_EOI = Buffer.from([0xff, 0xd9]);
 
 function findCaptureBin(): string | null {
   if (process.env.IOS_CAPTURE === '0') return null;
@@ -39,8 +44,20 @@ export class IdbVideoStreamer {
   private lastCodec = '';
   private readonly parser: H264AnnexBParser;
   private readonly log: (message: string) => void;
-  private requested = { fps: 30, scale: 0.5, quality: 0.4 };
+  private requested: { fps: number; scale: number; quality: number; format: VideoFormat } = {
+    fps: 60,
+    scale: 0.5,
+    quality: 0.4,
+    format: 'mjpeg',
+  };
   private sawOutput = false;
+  private unitsEmitted = 0;
+  private captureWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private idbFormat: VideoFormat = 'h264';
+  private triedH264 = false;
+  private jpegConfigSent = false;
+  private mjpegBuffer: Buffer = Buffer.alloc(0);
+  private captureBuffer: Buffer = Buffer.alloc(0);
   /** Which source is currently feeding frames, for diagnostics. */
   source: 'capture' | 'idb' | '' = '';
   captureFailure = '';
@@ -54,7 +71,13 @@ export class IdbVideoStreamer {
     private readonly udid: string,
     private readonly handlers: VideoStreamHandlers,
     log: (message: string) => void = () => {},
-    private readonly opts: { fps?: number; scaleFactor?: number; quality?: number; captureBin?: string | null } = {},
+    private readonly opts: {
+      fps?: number;
+      scaleFactor?: number;
+      quality?: number;
+      captureBin?: string | null;
+      format?: VideoFormat;
+    } = {},
   ) {
     this.log = log;
     this.parser = new H264AnnexBParser((unit) => this.handleUnit(unit));
@@ -62,14 +85,13 @@ export class IdbVideoStreamer {
 
   private handleUnit(unit: VideoAccessUnit): void {
     if (this.stopped) return;
+    this.unitsEmitted++;
     if (unit.codec && unit.codec !== this.lastCodec) {
       this.lastCodec = unit.codec;
       this.handlers.onConfig(unit.codec);
     }
     this.handlers.onAccessUnit(unit);
   }
-
-  private captureBuffer: Buffer = Buffer.alloc(0);
 
   /** Native helper frames each access unit as [u32 length][Annex B bytes]. */
   private pushCaptureBytes(chunk: Buffer): void {
@@ -91,19 +113,42 @@ export class IdbVideoStreamer {
     }
   }
 
+  /** Splits the MJPEG stdout stream on JPEG SOI/EOI markers. */
+  private pushMjpegBytes(chunk: Buffer): void {
+    this.mjpegBuffer = this.mjpegBuffer.length ? Buffer.concat([this.mjpegBuffer, chunk]) : Buffer.from(chunk);
+    for (;;) {
+      const soi = this.mjpegBuffer.indexOf(JPEG_SOI);
+      if (soi === -1) {
+        if (this.mjpegBuffer.length > 1) this.mjpegBuffer = this.mjpegBuffer.subarray(this.mjpegBuffer.length - 1);
+        return;
+      }
+      if (soi > 0) this.mjpegBuffer = this.mjpegBuffer.subarray(soi);
+      const eoi = this.mjpegBuffer.indexOf(JPEG_EOI, 2);
+      if (eoi === -1) return;
+      const frame = new Uint8Array(this.mjpegBuffer.subarray(0, eoi + 2));
+      this.mjpegBuffer = this.mjpegBuffer.subarray(eoi + 2);
+      this.unitsEmitted++;
+      this.sawOutput = true;
+      if (!this.jpegConfigSent) {
+        this.jpegConfigSent = true;
+        this.handlers.onConfig('mjpeg');
+      }
+      this.handlers.onJpeg?.(frame);
+    }
+  }
+
   start(): void {
-    // 60fps halves the wait for the next frame after input; 0.5 scale keeps text legible and
-    // throughput stays well under the tunnel's capacity.
     const fps = this.opts.fps ?? Number(process.env.IOS_VIDEO_FPS ?? 60);
     const scale = this.opts.scaleFactor ?? Number(process.env.IOS_VIDEO_SCALE ?? 0.5);
     const quality = this.opts.quality ?? Number(process.env.IOS_VIDEO_QUALITY ?? 0.4);
-    this.requested = { fps, scale, quality };
+    const format: VideoFormat = this.opts.format ?? (process.env.IOS_VIDEO_FORMAT === 'h264' ? 'h264' : 'mjpeg');
+    this.requested = { fps, scale, quality, format };
     const capture = this.opts.captureBin !== undefined ? this.opts.captureBin : findCaptureBin();
     if (capture) {
       this.spawnCapture(capture);
       return;
     }
-    this.spawnIdb();
+    this.spawnIdb(format);
   }
 
   private spawnCapture(bin: string): void {
@@ -113,12 +158,24 @@ export class IdbVideoStreamer {
       proc = spawn(bin, ['--fps', String(fps), '--scale', String(scale)], { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       this.log(`native capture could not start (${error instanceof Error ? error.message : String(error)}); using idb video-stream`);
-      this.spawnIdb();
+      this.spawnIdb(this.requested.format);
       return;
     }
     this.proc = proc;
     this.source = 'capture';
     this.sawOutput = false;
+    this.unitsEmitted = 0;
+    // ScreenCaptureKit delivers nothing useful on a headless runner: fall back quickly.
+    this.captureWatchdog = setTimeout(() => {
+      if (this.stopped || this.source !== 'capture' || this.unitsEmitted >= 3) return;
+      this.log('native capture produced no frames; using idb video-stream');
+      this.captureFailure = 'watchdog: no frames';
+      try {
+        proc.kill('SIGTERM');
+      } catch {}
+      this.proc = null;
+      this.fallbackToIdb();
+    }, 5000);
     proc.stdout.on('data', (chunk: Buffer) => {
       this.sawOutput = true;
       this.pushCaptureBytes(chunk);
@@ -157,6 +214,7 @@ export class IdbVideoStreamer {
     });
     proc.on('exit', (code, signal) => {
       if (this.stopped) return;
+      if (this.source !== 'capture') return;
       this.proc = null;
       const detail = stderrTail.trim().split('\n').slice(-2).join(' ').slice(-200);
       this.captureFailure = `exit ${code}/${signal ?? 'none'}: ${detail}`;
@@ -168,16 +226,20 @@ export class IdbVideoStreamer {
 
   private fallbackToIdb(): void {
     if (this.stopped) return;
+    if (this.captureWatchdog) {
+      clearTimeout(this.captureWatchdog);
+      this.captureWatchdog = null;
+    }
     this.sawOutput = false;
-    this.spawnIdb();
+    this.spawnIdb(this.requested.format);
   }
 
-  private spawnIdb(): void {
+  private spawnIdb(format: VideoFormat): void {
     const { fps, scale, quality } = this.requested;
     const args = [
       'video-stream',
       '--format',
-      'h264',
+      format,
       '--fps',
       String(fps),
       '--scale-factor',
@@ -198,8 +260,17 @@ export class IdbVideoStreamer {
     }
     this.proc = proc;
     this.source = 'idb';
+    this.idbFormat = format;
+    this.sawOutput = false;
+    this.unitsEmitted = 0;
+    this.mjpegBuffer = Buffer.alloc(0);
+    this.jpegConfigSent = false;
+    this.lastCodec = '';
     let stderr = '';
-    proc.stdout.on('data', (chunk: Buffer) => this.parser.push(chunk));
+    proc.stdout.on('data', (chunk: Buffer) => {
+      if (this.idbFormat === 'mjpeg') this.pushMjpegBytes(chunk);
+      else this.parser.push(chunk);
+    });
     proc.stderr.on('data', (chunk: Buffer) => {
       stderr += chunk.toString();
       if (stderr.length > 2000) stderr = stderr.slice(-2000);
@@ -213,9 +284,17 @@ export class IdbVideoStreamer {
     proc.on('exit', (code, signal) => {
       this.parser.flush();
       if (this.stopped) return;
+      const detail = stderr.trim().split('\n').slice(-2).join(' ').slice(-240);
+      // MJPEG needs a hardware encoder the runner may lack: fall back to H.264 once.
+      if (this.idbFormat === 'mjpeg' && this.unitsEmitted === 0 && !this.triedH264) {
+        this.triedH264 = true;
+        this.proc = null;
+        this.log(`idb mjpeg produced no frames (code=${code} signal=${signal ?? 'none'}): ${detail}; retrying with h264`);
+        this.spawnIdb('h264');
+        return;
+      }
       this.stopped = true;
       this.proc = null;
-      const detail = stderr.trim().split('\n').slice(-2).join(' ').slice(-240);
       this.log(`idb video-stream exited (code=${code} signal=${signal ?? 'none'}): ${detail}`);
       this.handlers.onStop(detail || `video-stream exited (code ${code})`);
     });
@@ -223,6 +302,10 @@ export class IdbVideoStreamer {
 
   stop(): void {
     this.stopped = true;
+    if (this.captureWatchdog) {
+      clearTimeout(this.captureWatchdog);
+      this.captureWatchdog = null;
+    }
     const proc = this.proc;
     this.proc = null;
     if (!proc) return;

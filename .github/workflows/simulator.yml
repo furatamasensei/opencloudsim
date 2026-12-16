@@ -151,6 +151,7 @@ jobs:
           SESSION_MINUTES: ${{ inputs.minutes }}
           IOS_BOOT_TIMEOUT_MS: '420000'
           CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          IOS_CAPTURE: '0'
           TUNNEL_HOSTNAME: sim.atomiklabs.org
           PORT: '3000'
           HOST: '127.0.0.1'
