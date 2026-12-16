@@ -27,7 +27,9 @@ function onPointerDown(event: PointerEvent) {
   if (!store.isRunning) return;
   if (event.pointerType === 'mouse' && event.button !== 0) return;
   screenEl.value?.setPointerCapture(event.pointerId);
-  drag = { ...relativePoint(event), t: performance.now(), pointerId: event.pointerId };
+  const p = relativePoint(event);
+  drag = { ...p, t: performance.now(), pointerId: event.pointerId };
+  console.info('[ocs:pointer] down', JSON.stringify({ x: +p.x.toFixed(3), y: +p.y.toFixed(3), pointerType: event.pointerType, t: Math.round(drag.t) }));
 }
 
 function onPointerUp(event: PointerEvent) {
@@ -38,7 +40,9 @@ function onPointerUp(event: PointerEvent) {
   const rect = screenEl.value!.getBoundingClientRect();
   const moved = Math.hypot((end.x - start.x) * rect.width, (end.y - start.y) * rect.height);
   const elapsed = performance.now() - start.t;
-  if (moved < 10 || elapsed < 180) {
+  const gesture = moved < 10 ? 'tap' : 'swipe';
+  console.info('[ocs:pointer] up', JSON.stringify({ gesture, x: +start.x.toFixed(3), y: +start.y.toFixed(3), x2: +end.x.toFixed(3), y2: +end.y.toFixed(3), moved: Math.round(moved), elapsed: Math.round(elapsed) }));
+  if (gesture === 'tap') {
     store.tap(start.x, start.y);
   } else {
     store.swipe(start.x, start.y, end.x, end.y, elapsed);

@@ -6,6 +6,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { IdbInputWorker, resolveIdbPython, writeWorkerScript } from './idb-worker';
 
 export type Platform = NodeJS.Platform;
 
@@ -236,6 +237,8 @@ export interface SimctlRuntimeOptions {
 export class IosSimulator {
   private currentFrame: Frame | null = null;
   private devicePixels: { width: number; height: number } | null = null;
+  private worker: IdbInputWorker | null = null;
+  private workerPromise: Promise<IdbInputWorker | null> | null = null;
   private running = false;
   private lastCaptureError: string | null = null;
   private readonly run: ExecFn;
@@ -278,6 +281,8 @@ export class IosSimulator {
       const first = await this.capture();
       if (first) {
         this.running = true;
+        // Warm up the persistent input worker while the first frame travels to the browser.
+        void this.ensureWorker().catch(() => {});
         return first;
       }
       if (attempt < 3) await delay(2000);
@@ -354,6 +359,41 @@ export class IosSimulator {
     }
   }
 
+  private resetWorker(): void {
+    const worker = this.worker;
+    this.worker = null;
+    this.workerPromise = null;
+    if (worker) worker.kill();
+  }
+
+  /** Lazily starts the persistent idb Python worker; returns null when idb is unavailable. */
+  private ensureWorker(): Promise<IdbInputWorker | null> {
+    if (this.worker) return Promise.resolve(this.worker);
+    if (this.workerPromise) return this.workerPromise;
+    const idb = this.idbPath;
+    if (!idb) return Promise.resolve(null);
+    this.workerPromise = (async () => {
+      try {
+        const python = await resolveIdbPython(idb);
+        if (!python) {
+          this.workerPromise = null;
+          return null;
+        }
+        const scriptPath = await writeWorkerScript();
+        const worker = new IdbInputWorker(python, scriptPath, this.device.udid, (message) => console.warn(`[opencloudsim] ${message}`));
+        worker.start();
+        await worker.waitReady(25_000);
+        this.worker = worker;
+        this.workerPromise = null;
+        return worker;
+      } catch {
+        this.workerPromise = null;
+        return null;
+      }
+    })();
+    return this.workerPromise;
+  }
+
   async input(event: SimInput): Promise<void> {
     const idb = this.idbPath;
     if (!idb) {
@@ -362,34 +402,71 @@ export class IosSimulator {
       );
     }
     const withUdid = (args: string[]) => [idb, ...args, '--udid', this.device.udid];
+
+    // Fast path: persistent Python worker (one long-lived gRPC connection to idb_companion).
     if (event.type === 'text') {
+      const worker = await this.ensureWorker().catch(() => null);
+      if (worker) {
+        try {
+          await worker.send({ cmd: 'text', text: event.text });
+          return;
+        } catch {
+          this.resetWorker();
+        }
+      }
       const res = await this.run(withUdid(['ui', 'text', event.text]), 15_000);
       if (res.code !== 0) throw new Error(tail(res.stderr || decode(res.stdout)) || 'idb text failed');
       return;
     }
+
     const pixels = this.devicePixels ?? (this.currentFrame ? { width: this.currentFrame.width, height: this.currentFrame.height } : null);
     if (!pixels) throw new Error('No simulator frame captured yet');
     const divisor = this.idbDivisor(pixels.height);
     const coord = (value: number, max: number) => this.idbCoordinate(value, max, divisor);
+
     if (event.action === 'tap') {
-      const res = await this.run(
-        withUdid(['ui', 'tap', String(coord(event.x, pixels.width)), String(coord(event.y, pixels.height))]),
-        15_000,
-      );
+      const x = coord(event.x, pixels.width);
+      const y = coord(event.y, pixels.height);
+      const worker = await this.ensureWorker().catch(() => null);
+      if (worker) {
+        try {
+          await worker.send({ cmd: 'tap', x, y });
+          return;
+        } catch {
+          this.resetWorker();
+        }
+      }
+      const res = await this.run(withUdid(['ui', 'tap', String(x), String(y)]), 15_000);
       if (res.code !== 0) throw new Error(tail(res.stderr || decode(res.stdout)) || 'idb tap failed');
       return;
     }
+
+    const x1 = coord(event.x, pixels.width);
+    const y1 = coord(event.y, pixels.height);
+    const x2 = coord(event.x2, pixels.width);
+    const y2 = coord(event.y2, pixels.height);
     const seconds = Math.min(3, Math.max(0.05, event.durationMs / 1000)).toFixed(2);
+    const worker = await this.ensureWorker().catch(() => null);
+    if (worker) {
+      try {
+        await worker.send({ cmd: 'swipe', x1, y1, x2, y2, duration: Number(seconds), delta: 10 });
+        return;
+      } catch {
+        this.resetWorker();
+      }
+    }
     const res = await this.run(
       withUdid([
         'ui',
         'swipe',
-        String(coord(event.x, pixels.width)),
-        String(coord(event.y, pixels.height)),
-        String(coord(event.x2, pixels.width)),
-        String(coord(event.y2, pixels.height)),
+        String(x1),
+        String(y1),
+        String(x2),
+        String(y2),
         '--duration',
         seconds,
+        '--delta',
+        '10',
       ]),
       20_000,
     );
@@ -441,6 +518,7 @@ export class IosSimulator {
     this.running = false;
     this.currentFrame = null;
     this.devicePixels = null;
+    this.resetWorker();
     try {
       await this.run(['xcrun', 'simctl', 'shutdown', this.device.udid], 30_000);
     } catch {}

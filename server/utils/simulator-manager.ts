@@ -297,7 +297,13 @@ export class SimulatorManager {
   input(raw: unknown): void {
     if (this.state !== 'running') return;
     const event = parseSimInput(raw);
-    if (!event) return;
+    if (!event) {
+      this.log(`input ignored (invalid): ${JSON.stringify(raw).slice(0, 120)}`);
+      return;
+    }
+    const kind = event.type === 'touch' ? `touch:${event.action}` : event.type;
+    const receivedAt = Date.now();
+    this.log(`input received ${kind} ${JSON.stringify(event).slice(0, 160)}`);
     if (this.node) {
       try {
         this.node({ type: 'input', event });
@@ -306,9 +312,20 @@ export class SimulatorManager {
     }
     if (!this.sim) return;
     const sim = this.sim;
-    void sim.input(event).catch((error) => {
-      this.broadcast({ type: 'notice', level: 'error', message: errorMessage(error) });
-    });
+    void sim
+      .input(event)
+      .then(() => {
+        const ms = Date.now() - receivedAt;
+        this.log(`input done ${kind} in ${ms}ms`);
+        this.broadcast({ type: 'input-ack', ok: true, kind, ms });
+      })
+      .catch((error) => {
+        const ms = Date.now() - receivedAt;
+        const message = errorMessage(error);
+        this.log(`input failed ${kind} in ${ms}ms: ${message}`);
+        this.broadcast({ type: 'notice', level: 'error', message });
+        this.broadcast({ type: 'input-ack', ok: false, kind, ms, error: message });
+      });
   }
 
   async install(zipPath: string, filename: string): Promise<string> {

@@ -67,6 +67,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let decoder: VideoDecoder | null = null;
   let decoderReady = false;
   let awaitingKey = true;
+  let lastInputSentAt = 0;
 
   function showOverlay(text: string, spin: boolean) {
     overlayVisible.value = true;
@@ -193,7 +194,11 @@ export const useSimulatorStore = defineStore('simulator', () => {
 
   function send(event: unknown) {
     if (socket && socket.readyState === WebSocket.OPEN) {
+      lastInputSentAt = performance.now();
+      console.info('[ocs:input] send', JSON.stringify(event));
       socket.send(JSON.stringify({ type: 'input', event }));
+    } else {
+      console.info('[ocs:input] dropped (socket not open)', JSON.stringify(event));
     }
   }
 
@@ -221,9 +226,14 @@ export const useSimulatorStore = defineStore('simulator', () => {
       }
       if (msg.type === 'state') applyState(msg as SimulatorStateMessage);
       else if (msg.type === 'frame') showFrame(msg as FramePayload);
-      else if (msg.type === 'video-config') configureVideo(String(msg.codec));
-      else if (msg.type === 'video-stop') stopVideo();
-      else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
+      else if (msg.type === 'video-config') {
+        console.info('[ocs:video] config', String(msg.codec));
+        configureVideo(String(msg.codec));
+      } else if (msg.type === 'video-stop') stopVideo();
+      else if (msg.type === 'input-ack') {
+        const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
+        console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
+      } else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
     };
 
     ws.onclose = () => {
@@ -268,7 +278,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
       y: clampUnit(y),
       x2: clampUnit(x2),
       y2: clampUnit(y2),
-      durationMs: Math.round(Math.min(1500, Math.max(80, durationMs))),
+      durationMs: Math.round(Math.min(1200, Math.max(150, durationMs))),
     });
   }
 
