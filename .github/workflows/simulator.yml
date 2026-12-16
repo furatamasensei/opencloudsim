@@ -13,6 +13,9 @@ on:
         default: '20'
         type: string
 
+permissions:
+  contents: write
+
 concurrency:
   group: simulator-session
   cancel-in-progress: false
@@ -43,8 +46,7 @@ jobs:
           brew install meta/fb/idb
           idb --help | head -n 5 || true
           idb_companion --version || true
-      - name: Boot simulator and start tunnel
-        id: tunnel
+      - name: Run live simulator session
         env:
           SESSION_MINUTES: ${{ inputs.minutes }}
           IOS_BOOT_TIMEOUT_MS: '420000'
@@ -61,6 +63,10 @@ jobs:
           nohup node .output/server/index.mjs </dev/null > /tmp/opencloudsim.log 2>&1 &
           SERVER_PID=$!
           disown "$SERVER_PID" 2>/dev/null || true
+          cleanup() {
+            kill "${TUNNEL_PID:-}" "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
 
           ready=0
           for i in $(seq 1 60); do
@@ -83,46 +89,74 @@ jobs:
               echo "$state"
               echo "Simulator failed to boot"
               cat /tmp/opencloudsim.log
-              kill "$SERVER_PID" 2>/dev/null || true
               exit 1
             fi
             sleep 2
           done
           if [ "$booted" -ne 1 ]; then
             echo "Simulator did not become ready in time"
-            kill "$SERVER_PID" 2>/dev/null || true
             exit 1
           fi
           echo "Simulator is running."
 
           start_tunnel() {
-            local attempt i
+            local attempt i code
+            TUNNEL_KIND=""
             for attempt in 1 2 3 4; do
               nohup cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate </dev/null > /tmp/tunnel.log 2>&1 &
               TUNNEL_PID=$!
               disown "$TUNNEL_PID" 2>/dev/null || true
+              URL=""
               for i in $(seq 1 20); do
                 URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/tunnel.log | head -n 1 || true)"
-                if [ -n "$URL" ]; then return 0; fi
+                if [ -n "$URL" ]; then break; fi
                 if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
                 sleep 1
               done
+              if [ -n "$URL" ]; then
+                for i in $(seq 1 40); do
+                  if curl -fsS --max-time 10 "$URL/api/health" 2>/dev/null | grep -q '"ok":true'; then
+                    TUNNEL_KIND="cloudflared"
+                    return 0
+                  fi
+                  if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+                  sleep 2
+                done
+              fi
               kill "$TUNNEL_PID" 2>/dev/null || true
               echo "cloudflared attempt $attempt failed: $(tail -n 2 /tmp/tunnel.log | tr '\n' ' ')"
-              sleep 4
+              URL=""
+              sleep 3
             done
 
             echo "Falling back to pinggy tunnel..."
             nohup ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ServerAliveInterval=30 -R0:127.0.0.1:3000 a.pinggy.io </dev/null > /tmp/tunnel.log 2>&1 &
             TUNNEL_PID=$!
             disown "$TUNNEL_PID" 2>/dev/null || true
+            URL=""
             for i in $(seq 1 45); do
               URL="$(grep -Eo 'https://[a-z0-9-]+\.(free\.pinggy\.net|run\.pinggy-free\.link|free\.pinggy\.link)' /tmp/tunnel.log | head -n 1 || true)"
-              if [ -n "$URL" ]; then return 0; fi
+              if [ -n "$URL" ]; then break; fi
               if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
               sleep 1
             done
+            if [ -n "$URL" ]; then
+              for i in $(seq 1 20); do
+                if curl -fsS --max-time 10 "$URL/api/health" 2>/dev/null | grep -q '"ok":true'; then
+                  TUNNEL_KIND="pinggy"
+                  return 0
+                fi
+                code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL" || true)"
+                if [ "$code" = "200" ]; then
+                  TUNNEL_KIND="pinggy"
+                  return 0
+                fi
+                if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+                sleep 2
+              done
+            fi
             kill "$TUNNEL_PID" 2>/dev/null || true
+            URL=""
             return 1
           }
 
@@ -130,15 +164,14 @@ jobs:
           if ! start_tunnel; then
             echo "Tunnel did not start"
             cat /tmp/tunnel.log
-            kill "$SERVER_PID" 2>/dev/null || true
             exit 1
           fi
-          echo "Tunnel ready: $URL"
+          echo "Tunnel ready ($TUNNEL_KIND): $URL"
 
-          echo "$SERVER_PID $TUNNEL_PID" > /tmp/opencloudsim-pids
-          echo $(( $(date +%s) + minutes * 60 )) > /tmp/opencloudsim-end
           echo "LIVE_URL=$URL" > live-url.txt
-          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          git add -f live-url.txt
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'chore: live simulator session url' >/dev/null 2>&1 || true
+          git push -f origin HEAD:refs/heads/live-session >/dev/null 2>&1 || echo "warning: could not publish live-session branch"
 
           {
             echo "## Live iOS Simulator"
@@ -147,27 +180,20 @@ jobs:
             echo ""
             echo "**$URL**"
             echo ""
-            echo "The simulator is already booted. Real iOS Simulator on this macOS runner, streamed over WebSocket. If the tunnel provider shows a warning page, continue past it. The session closes automatically after ${minutes} minute(s)."
+            echo "The simulator is already booted. Real iOS Simulator on this macOS runner, streamed over WebSocket (tunnel: ${TUNNEL_KIND}). If the tunnel provider shows a warning page, continue past it. The session closes automatically after ${minutes} minute(s)."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Live iOS Simulator::$URL"
-      - name: Publish live session URL
-        uses: actions/upload-artifact@v4
-        with:
-          name: live-session-url
-          path: live-url.txt
-      - name: Keep simulator session alive
-        run: |
-          set -euo pipefail
-          read -r SERVER_PID TUNNEL_PID < /tmp/opencloudsim-pids
-          end_at="$(cat /tmp/opencloudsim-end)"
-          cleanup() {
-            kill "$TUNNEL_PID" "$SERVER_PID" 2>/dev/null || true
-          }
-          trap cleanup EXIT
+
+          end_at=$(( $(date +%s) + minutes * 60 ))
           while [ "$(date +%s)" -lt "$end_at" ]; do
             if ! kill -0 "$SERVER_PID" 2>/dev/null; then
               echo "Server exited; ending session."
               cat /tmp/opencloudsim.log
+              exit 1
+            fi
+            if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+              echo "Tunnel exited; ending session."
+              cat /tmp/tunnel.log
               exit 1
             fi
             sleep 10
