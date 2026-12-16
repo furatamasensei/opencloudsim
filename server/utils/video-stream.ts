@@ -58,7 +58,7 @@ export class IdbVideoStreamer {
     ];
     let proc: VideoProcess;
     try {
-      proc = spawn(this.idb, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      proc = spawn(this.idb, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1' } });
     } catch (error) {
       this.stopped = true;
       this.handlers.onStop(error instanceof Error ? error.message : String(error));

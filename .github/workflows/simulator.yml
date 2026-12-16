@@ -136,8 +136,6 @@ jobs:
         env:
           SESSION_MINUTES: ${{ inputs.minutes }}
           IOS_BOOT_TIMEOUT_MS: '420000'
-          # Temporary: measure the screenshot path while the H.264 path batches frames.
-          IOS_VIDEO: '0'
           CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
           TUNNEL_HOSTNAME: sim.atomiklabs.org
           PORT: '3000'
