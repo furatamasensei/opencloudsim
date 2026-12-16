@@ -131,7 +131,9 @@ jobs:
           start_tunnel() {
             local attempt i code
             TUNNEL_KIND=""
-            for attempt in 1 2; do
+            # Quick tunnels rate-limit by IP (429), but pinggy free buffers video into multi-second
+            # bursts, so it is worth several minutes of retries to stay on cloudflared.
+            for attempt in 1 2 3 4 5; do
               nohup cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate </dev/null > /tmp/tunnel.log 2>&1 &
               TUNNEL_PID=$!
               disown "$TUNNEL_PID" 2>/dev/null || true
@@ -155,7 +157,7 @@ jobs:
               kill "$TUNNEL_PID" 2>/dev/null || true
               echo "cloudflared attempt $attempt failed: $(tail -n 2 /tmp/tunnel.log | tr '\n' ' ')"
               URL=""
-              sleep 3
+              sleep 20
             done
 
             echo "Falling back to pinggy tunnel..."
