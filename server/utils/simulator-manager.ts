@@ -316,6 +316,7 @@ export class SimulatorManager {
       videoStopReason: this.videoStopReason,
       ausPerSecond: this.videoBuckets,
       lastCaptureMs: this.sim?.lastCaptureMs ?? 0,
+      input: this.sim?.inputDiagnostics() ?? null,
     };
   }
 

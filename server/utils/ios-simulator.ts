@@ -414,9 +414,12 @@ export class IosSimulator {
         worker.start();
         await worker.waitReady(25_000);
         this.worker = worker;
+        this.workerError = '';
         this.workerPromise = null;
         return worker;
-      } catch {
+      } catch (error) {
+        this.workerError = errorMessage(error);
+        console.warn(`[opencloudsim] idb worker failed to start: ${this.workerError}`);
         this.workerPromise = null;
         return null;
       }
@@ -426,6 +429,12 @@ export class IosSimulator {
 
   /** True when touch down fell back to a one-shot CLI tap, so its move/up are skipped. */
   private fallbackTap = false;
+  /** Last error from starting or talking to the persistent idb worker; empty when healthy. */
+  private workerError = '';
+
+  inputDiagnostics(): { worker: boolean; fallbackTap: boolean; error: string } {
+    return { worker: this.worker !== null, fallbackTap: this.fallbackTap, error: this.workerError };
+  }
 
   async input(event: SimInput): Promise<void> {
     const idb = this.idbPath;
@@ -443,7 +452,9 @@ export class IosSimulator {
         try {
           await worker.send({ cmd: 'text', text: event.text });
           return;
-        } catch {
+        } catch (error) {
+          this.workerError = errorMessage(error);
+          console.warn(`[opencloudsim] idb worker command failed: ${this.workerError}`);
           this.resetWorker();
         }
       }
@@ -465,7 +476,9 @@ export class IosSimulator {
         try {
           await worker.send({ cmd: event.action, x, y });
           return;
-        } catch {
+        } catch (error) {
+          this.workerError = errorMessage(error);
+          console.warn(`[opencloudsim] idb worker command failed: ${this.workerError}`);
           this.resetWorker();
         }
       }
@@ -488,7 +501,9 @@ export class IosSimulator {
         try {
           await worker.send({ cmd: 'tap', x, y });
           return;
-        } catch {
+        } catch (error) {
+          this.workerError = errorMessage(error);
+          console.warn(`[opencloudsim] idb worker command failed: ${this.workerError}`);
           this.resetWorker();
         }
       }
@@ -507,7 +522,9 @@ export class IosSimulator {
       try {
         await worker.send({ cmd: 'swipe', x1, y1, x2, y2, duration: Number(seconds), delta: SWIPE_DELTA });
         return;
-      } catch {
+      } catch (error) {
+        this.workerError = errorMessage(error);
+        console.warn(`[opencloudsim] idb worker command failed: ${this.workerError}`);
         this.resetWorker();
       }
     }
