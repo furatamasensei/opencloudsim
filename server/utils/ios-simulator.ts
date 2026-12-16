@@ -322,13 +322,10 @@ export class IosSimulator {
   }
 
   /**
-   * idb HID coordinates: iOS 26 simulators expect screenshot pixels / 2 (facebook/idb#964);
-   * older runtimes expect points, approximated from the screenshot size (3x on tall iPhones).
+   * idb ui tap/swipe use screen points while screenshots are pixels.
+   * Tall iPhones (11 Pro and newer) are 3x; SE/XR/11-class phones are 2x.
    */
   private idbDivisor(frame: Frame): number {
-    const match = this.device.runtime.match(/iOS (\d+)/);
-    const major = match ? Number(match[1]) : 0;
-    if (major >= 26) return 2;
     return frame.height > 2000 ? 3 : 2;
   }
 

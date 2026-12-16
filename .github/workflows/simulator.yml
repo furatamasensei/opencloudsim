@@ -27,6 +27,13 @@ jobs:
     timeout-minutes: 210
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode 26 if installed
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XC="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | tail -n 1 || true)"
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+          xcrun simctl list runtimes | grep -E "iOS |Compatible" | head -n 12 || true
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest

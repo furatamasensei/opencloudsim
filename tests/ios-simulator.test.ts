@@ -164,7 +164,7 @@ describe('IosSimulator with a stubbed simctl command runner', () => {
     expect(fake.calls.some((c) => c[0] === '/fake/idb' && c.includes('hello'))).toBe(true);
   });
 
-  test('uses screenshot_px / 2 for idb taps on iOS 26 simulators', async () => {
+  test('converts screenshot pixels to 3x screen points for idb taps on iOS 26 simulators', async () => {
     const fake = createFake();
     const sim = new IosSimulator(
       { udid: 'SIM-26', name: 'iPhone 16 Pro', runtime: 'iOS 26 2', state: 'Shutdown' },
@@ -173,6 +173,6 @@ describe('IosSimulator with a stubbed simctl command runner', () => {
     await sim.start();
     await sim.input({ type: 'touch', action: 'tap', x: 0.5, y: 0.5 });
     const tap = fake.calls.find((c) => c[0] === '/fake/idb' && c[2] === 'tap');
-    expect(tap).toEqual(['/fake/idb', 'ui', 'tap', '295', '639', '--udid', 'SIM-26']);
+    expect(tap).toEqual(['/fake/idb', 'ui', 'tap', '197', '426', '--udid', 'SIM-26']);
   });
 });
