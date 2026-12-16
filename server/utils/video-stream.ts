@@ -58,6 +58,7 @@ export class IdbVideoStreamer {
     ];
     let proc: VideoProcess;
     try {
+      // idb is a Python CLI: piped stdout is block-buffered without this and arrives as multi-second bursts.
       proc = spawn(this.idb, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1' } });
     } catch (error) {
       this.stopped = true;
