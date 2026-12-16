@@ -76,7 +76,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let stateAspect: number | null = null;
   let lastDecodedAt = 0;
   let drawnFrames = 0;
-  let currentVideoFps = 60;
+  let currentVideoFps = 24;
   let fastAckStreak = 0;
   let gapSum = 0;
   let gapMax = 0;
@@ -352,20 +352,17 @@ export const useSimulatorStore = defineStore('simulator', () => {
         const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
         console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
         // Adaptive video rate: on a congested link the 60fps stream queues ahead of input.
-        if (roundtrip > 700 && currentVideoFps > 20) {
-          currentVideoFps = 20;
+        const requestFps = (fps: number) => {
+          currentVideoFps = fps;
           fastAckStreak = 0;
           const input = inputSocket;
-          if (input && input.readyState === WebSocket.OPEN) input.send(JSON.stringify({ type: 'video-fps', fps: 20 }));
-          console.info('[ocs:video] adapting fps -> 20');
-        } else if (roundtrip > 0 && roundtrip < 300 && currentVideoFps < 60) {
-          if (++fastAckStreak >= 6) {
-            fastAckStreak = 0;
-            currentVideoFps = 60;
-            const input = inputSocket;
-            if (input && input.readyState === WebSocket.OPEN) input.send(JSON.stringify({ type: 'video-fps', fps: 60 }));
-            console.info('[ocs:video] adapting fps -> 60');
-          }
+          if (input && input.readyState === WebSocket.OPEN) input.send(JSON.stringify({ type: 'video-fps', fps }));
+          console.info('[ocs:video] adapting fps ->', fps);
+        };
+        if (roundtrip > 1200 && currentVideoFps > 6) requestFps(6);
+        else if (roundtrip > 700 && currentVideoFps > 12) requestFps(12);
+        else if (roundtrip > 0 && roundtrip < 300 && currentVideoFps < 24) {
+          if (++fastAckStreak >= 6) requestFps(24);
         } else if (roundtrip >= 300) {
           fastAckStreak = 0;
         }

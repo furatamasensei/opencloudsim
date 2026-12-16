@@ -314,7 +314,7 @@ export class SimulatorManager {
       subscribers: this.subscribers.size,
       videoActive: this.videoActive,
       videoRestarts: this.videoRestarts,
-      videoFps: this.videoFps ?? 60,
+      videoFps: this.videoFps ?? 24,
       videoStopReason: this.videoStopReason,
       ausPerSecond: this.videoBuckets,
       lastCaptureMs: this.sim?.lastCaptureMs ?? 0,
