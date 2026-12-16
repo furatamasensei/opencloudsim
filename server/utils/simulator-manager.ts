@@ -105,6 +105,10 @@ export class SimulatorManager {
   private videoActive = false;
   private videoStatsTimer: ReturnType<typeof setInterval> | null = null;
   private videoBucketTimer: ReturnType<typeof setInterval> | null = null;
+  /** Live diagnostics: how often the video pipeline restarts and what it produces. */
+  private videoRestarts = 0;
+  private videoStopReason = '';
+  private videoBuckets: number[] = [];
   private readonly subscribers = new Set<SimulatorSubscriber>();
   private readonly opts: ManagerOptions;
   private readonly frameIntervalMs: number;
@@ -295,6 +299,18 @@ export class SimulatorManager {
     return boot;
   }
 
+  /** Live pipeline diagnostics for the operator probe; no secrets, no device data. */
+  stats(): Record<string, unknown> {
+    return {
+      state: this.state,
+      subscribers: this.subscribers.size,
+      videoActive: this.videoActive,
+      videoRestarts: this.videoRestarts,
+      videoStopReason: this.videoStopReason,
+      ausPerSecond: this.videoBuckets,
+    };
+  }
+
   /** Handles raw input from a browser. Invalid input is ignored; device errors become notices. */
   input(raw: unknown): void {
     if (this.state !== 'running') return;
@@ -380,6 +396,7 @@ export class SimulatorManager {
 
   /** Starts (or restarts) the H.264 video stream for the current simulator. */
   private restartVideo(): void {
+    this.videoRestarts++;
     this.stopVideo(false);
     const sim = this.sim;
     const idb = sim?.idbExecutable;
@@ -390,6 +407,7 @@ export class SimulatorManager {
       stats.buckets.push(stats.current);
       stats.current = 0;
       if (stats.buckets.length > 10) stats.buckets.shift();
+      this.videoBuckets = stats.buckets.slice(-5);
     }, 1000);
     this.videoStatsTimer = setInterval(() => {
       const recent = stats.buckets.slice(-5);
@@ -428,6 +446,7 @@ export class SimulatorManager {
           this.video = null;
           const wasActive = this.videoActive;
           this.videoActive = false;
+          this.videoStopReason = reason || 'stopped';
           if (reason) this.log(`video stream stopped: ${reason}`);
           if (reason) {
             this.broadcast({
