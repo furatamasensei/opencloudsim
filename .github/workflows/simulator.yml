@@ -50,7 +50,9 @@ jobs:
           tar -xzf /tmp/idb-companion.tar.gz -C "$HOME/.local/idb"
           ls -la "$HOME/.local/idb" | head -n 12
           echo "$HOME/.local/idb" >> "$GITHUB_PATH"
-          python3 -m pip install --user --break-system-packages "fb-idb==${IDB_VERSION}" || python3 -m pip install --user "fb-idb==${IDB_VERSION}"
+          WHEEL="https://github.com/facebook/idb/releases/download/v${IDB_VERSION}/fb_idb-${IDB_VERSION}-py3-none-any.whl"
+          python3 -m pip install --user --break-system-packages "$WHEEL" || python3 -m pip install --user "$WHEEL"
+          python3 -m pip show fb-idb | head -n 3 || true
           IDB="$(command -v idb || true)"
           if [ -z "$IDB" ]; then
             IDB="$(find "$HOME/Library/Python" -maxdepth 3 -name idb -type f 2>/dev/null | head -n 1 || true)"
