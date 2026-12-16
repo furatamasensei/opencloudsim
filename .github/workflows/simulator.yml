@@ -79,6 +79,8 @@ jobs:
         env:
           SESSION_MINUTES: ${{ inputs.minutes }}
           IOS_BOOT_TIMEOUT_MS: '420000'
+          CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          TUNNEL_HOSTNAME: sim.atomiklabs.org
           PORT: '3000'
           HOST: '127.0.0.1'
         run: |
@@ -131,6 +133,25 @@ jobs:
           start_tunnel() {
             local attempt i code
             TUNNEL_KIND=""
+            # Named tunnel: a stable hostname with no quick-tunnel rate limit, so video never falls
+            # back to a provider that buffers it into multi-second bursts.
+            if [ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]; then
+              nohup cloudflared tunnel run --token "$CLOUDFLARE_TUNNEL_TOKEN" </dev/null > /tmp/tunnel.log 2>&1 &
+              TUNNEL_PID=$!
+              disown "$TUNNEL_PID" 2>/dev/null || true
+              URL="https://${TUNNEL_HOSTNAME:-sim.atomiklabs.org}"
+              for i in $(seq 1 30); do
+                if curl -fsS --max-time 10 "$URL/api/health" 2>/dev/null | grep -q '"ok":true'; then
+                  TUNNEL_KIND="cloudflared-named"
+                  return 0
+                fi
+                if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+                sleep 2
+              done
+              kill "$TUNNEL_PID" 2>/dev/null || true
+              echo "named tunnel failed: $(tail -n 2 /tmp/tunnel.log | tr '\n' ' ')"
+              URL=""
+            fi
             # Quick tunnels rate-limit by IP (429), but pinggy free buffers video into multi-second
             # bursts, so it is worth several minutes of retries to stay on cloudflared.
             for attempt in 1 2 3 4 5; do
