@@ -52,7 +52,7 @@ bun run check      # both
 
 ## How real iOS works here
 
-- **Frames**: `xcrun simctl io <udid> screenshot <file>` on a booted simulator (`simctl boot` + `bootstatus -b`), polled every 400 ms and only broadcast when the screenshot changes.
+- **Frames**: `xcrun simctl io <udid> screenshot <file>` on a booted simulator (`simctl boot` + `bootstatus -b`), polled every 150 ms, downscaled to a ≤900 px JPEG with `sips` (PNG fallback) and only broadcast when the frame changes.
 - **Input**: `simctl` cannot inject touches. The backend calls `idb` (`brew install idb-companion`) with `idb ui tap|swipe|text`. Without `idb`, frames and app install still work and taps produce a `notice` message that the store logs to the console.
 - **Install**: `POST /api/simulator/app` accepts a `.zip` containing a **simulator** `.app` (for example `flutter build ios --simulator`, then zip `Runner.app`), extracts it with `ditto`, installs with `simctl install`, and launches it via the bundle id from `PlistBuddy`.
 - **One simulator** per server process; choose a device with `IOS_SIM_DEVICE` (name or UDID), otherwise the first available iPhone is used.
@@ -70,7 +70,7 @@ bun run check      # both
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - **check** (ubuntu-latest): `bun install --frozen-lockfile`, `bun run typecheck`, `bun test`, `bun run build`.
-- **ios-simulator** (macos-15, pinned because macOS 26 arm64 runners have intermittent `simctl io screenshot` timeouts — actions/runner-images#13830): prints Xcode/simulator runtimes, then `bun run test:ios` (`scripts/ios-smoke.ts`) boots a real iOS Simulator through `SimulatorManager`, asserts that a real PNG frame arrives, and uploads it as the `ios-simulator-smoke` workflow artifact (`artifacts/ios-simulator-smoke.png`). On a public repository, standard macOS runner minutes are free; the job is a short CI check, not a hosted device node.
+- **ios-simulator** (macos-15, pinned because macOS 26 arm64 runners have intermittent `simctl io screenshot` timeouts — actions/runner-images#13830): prints Xcode/simulator runtimes, then `bun run test:ios` (`scripts/ios-smoke.ts`) boots a real iOS Simulator through `SimulatorManager`, asserts that a real PNG frame arrives, and uploads it as the `ios-simulator-smoke` workflow artifact (`artifacts/ios-simulator-smoke.jpg` or `.png`). On a public repository, standard macOS runner minutes are free; the job is a short CI check, not a hosted device node.
 
 ## Live session from GitHub Actions (no Mac at hand)
 
@@ -93,9 +93,11 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 | `PORT` | `3000` | Nuxt/Nitro server port |
 | `IOS_SIM_DEVICE` | first available iPhone | Simulator name or UDID |
 | `IOS_BOOT_TIMEOUT_MS` | `360000` | `simctl bootstatus` timeout |
+| `IOS_FRAME_MAX_EDGE` | `900` | Longest edge of streamed JPEG frames |
+| `IOS_JPEG_QUALITY` | `55` | `sips` JPEG quality (20-100) |
 
 ## Limits / untested
 
 - This was built on Windows, which has no `xcrun simctl`; the simctl wrapper, manager and frame loop are covered by tests with a stubbed runner, but have not yet run against a real Mac or real Simulator.
 - `idb` coordinate units (pixels passed from screenshot dimensions) are unverified on a real Mac.
-- No auth, multi-device pool, or video transport (screenshots at 400 ms).
+- No auth, multi-device pool, or video transport (screenshot polling at 150 ms; each idb input spawns the Python CLI).

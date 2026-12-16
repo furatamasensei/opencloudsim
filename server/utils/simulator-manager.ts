@@ -110,7 +110,7 @@ export class SimulatorManager {
     this.platform = opts.platform ?? process.platform;
     const hasXcrun = opts.hasXcrun ?? findExecutable('xcrun') !== null;
     this.supported = nativeIosSupported(this.platform, hasXcrun);
-    this.frameIntervalMs = opts.frameIntervalMs ?? 400;
+    this.frameIntervalMs = opts.frameIntervalMs ?? 150;
     this.log = opts.log ?? ((message) => console.log(`[opencloudsim] ${message}`));
     this.state = this.supported ? 'stopped' : 'unavailable';
     this.error = this.supported ? null : this.waitingMessage();

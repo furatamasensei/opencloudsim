@@ -17,7 +17,7 @@ export interface SimDevice {
 }
 
 export interface Frame {
-  mime: 'image/png';
+  mime: 'image/png' | 'image/jpeg';
   data: Uint8Array;
   width: number;
   height: number;
@@ -98,6 +98,34 @@ export function pngSize(bytes: Uint8Array): { width: number; height: number } | 
   const width = view.getUint32(16);
   const height = view.getUint32(20);
   return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/** Reads width/height from the first JPEG SOF marker. */
+export function jpegSize(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 9 < bytes.length) {
+    if (bytes[offset] !== 0xff) {
+      offset++;
+      continue;
+    }
+    const marker = bytes[offset + 1]!;
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    const length = (bytes[offset + 2]! << 8) | bytes[offset + 3]!;
+    if (length < 2) return null;
+    const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isSof) {
+      const height = (bytes[offset + 5]! << 8) | bytes[offset + 6]!;
+      const width = (bytes[offset + 7]! << 8) | bytes[offset + 8]!;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (marker === 0xda) return null;
+    offset += 2 + length;
+  }
+  return null;
 }
 
 function tail(value: string, max = 400): string {
@@ -207,11 +235,14 @@ export interface SimctlRuntimeOptions {
 /** One native iOS Simulator device, driven with simctl. */
 export class IosSimulator {
   private currentFrame: Frame | null = null;
+  private devicePixels: { width: number; height: number } | null = null;
   private running = false;
   private lastCaptureError: string | null = null;
   private readonly run: ExecFn;
   private readonly bootTimeoutMs: number;
   private readonly idbPath: string | null;
+  private readonly maxFrameEdge: number;
+  private readonly jpegQuality: number;
 
   constructor(
     readonly device: SimDevice,
@@ -221,6 +252,8 @@ export class IosSimulator {
     // Cold first boots on CI runners can take several minutes.
     this.bootTimeoutMs = opts.bootTimeoutMs ?? Number(process.env.IOS_BOOT_TIMEOUT_MS ?? 360_000);
     this.idbPath = opts.idbPath !== undefined ? opts.idbPath : findExecutable('idb');
+    this.maxFrameEdge = Number(process.env.IOS_FRAME_MAX_EDGE ?? 900);
+    this.jpegQuality = Math.min(100, Math.max(20, Number(process.env.IOS_JPEG_QUALITY ?? 55)));
   }
 
   get isRunning(): boolean {
@@ -252,30 +285,67 @@ export class IosSimulator {
   async capture(): Promise<Frame | null> {
     const dir = join(tmpdir(), 'opencloudsim');
     await mkdir(dir, { recursive: true });
-    const file = join(dir, `ios-${randomUUID()}.png`);
+    const id = randomUUID();
+    const pngFile = join(dir, `ios-${id}.png`);
+    const jpgFile = join(dir, `ios-${id}.jpg`);
     try {
-      const res = await this.run(['xcrun', 'simctl', 'io', this.device.udid, 'screenshot', file], 30_000);
+      const res = await this.run(['xcrun', 'simctl', 'io', this.device.udid, 'screenshot', pngFile], 30_000);
       if (res.code !== 0) {
         this.lastCaptureError = `simctl screenshot failed (exit ${res.code}): ${tail(res.stderr || decode(res.stdout)) || 'no output'}`;
         return null;
       }
-      let data: Uint8Array;
+      let pngData: Uint8Array;
       try {
-        data = new Uint8Array(await readFile(file));
+        pngData = new Uint8Array(await readFile(pngFile));
       } catch (error) {
         this.lastCaptureError = `screenshot file could not be read: ${errorMessage(error)}`;
         return null;
       }
-      const size = pngSize(data);
-      if (!size) {
-        this.lastCaptureError = `screenshot is not a valid PNG (${data.length} bytes)`;
+      const full = pngSize(pngData);
+      if (!full) {
+        this.lastCaptureError = `screenshot is not a valid PNG (${pngData.length} bytes)`;
         return null;
       }
+      // Full-resolution pixels are what idb HID coordinates are derived from.
+      this.devicePixels = full;
+
+      // Downscale and re-encode so frames are small enough to stream smoothly.
+      const jpg = await this.run(
+        [
+          '/usr/bin/sips',
+          '-Z',
+          String(this.maxFrameEdge),
+          '-s',
+          'format',
+          'jpeg',
+          '-s',
+          'formatOptions',
+          String(this.jpegQuality),
+          pngFile,
+          '--out',
+          jpgFile,
+        ],
+        10_000,
+      );
+      if (jpg.code === 0) {
+        try {
+          const data = new Uint8Array(await readFile(jpgFile));
+          const size = jpegSize(data);
+          if (size) {
+            this.lastCaptureError = null;
+            this.currentFrame = { mime: 'image/jpeg', data, width: size.width, height: size.height };
+            return this.currentFrame;
+          }
+        } catch {}
+      }
+
+      // Fallback: full-resolution PNG when sips is unavailable.
       this.lastCaptureError = null;
-      this.currentFrame = { mime: 'image/png', data, width: size.width, height: size.height };
+      this.currentFrame = { mime: 'image/png', data: pngData, width: full.width, height: full.height };
       return this.currentFrame;
     } finally {
-      await rm(file, { force: true }).catch(() => {});
+      await rm(pngFile, { force: true }).catch(() => {});
+      await rm(jpgFile, { force: true }).catch(() => {});
     }
   }
 
@@ -292,13 +362,13 @@ export class IosSimulator {
       if (res.code !== 0) throw new Error(tail(res.stderr || decode(res.stdout)) || 'idb text failed');
       return;
     }
-    const frame = this.currentFrame;
-    if (!frame) throw new Error('No simulator frame captured yet');
-    const divisor = this.idbDivisor(frame);
+    const pixels = this.devicePixels ?? (this.currentFrame ? { width: this.currentFrame.width, height: this.currentFrame.height } : null);
+    if (!pixels) throw new Error('No simulator frame captured yet');
+    const divisor = this.idbDivisor(pixels.height);
     const coord = (value: number, max: number) => this.idbCoordinate(value, max, divisor);
     if (event.action === 'tap') {
       const res = await this.run(
-        withUdid(['ui', 'tap', String(coord(event.x, frame.width)), String(coord(event.y, frame.height))]),
+        withUdid(['ui', 'tap', String(coord(event.x, pixels.width)), String(coord(event.y, pixels.height))]),
         15_000,
       );
       if (res.code !== 0) throw new Error(tail(res.stderr || decode(res.stdout)) || 'idb tap failed');
@@ -309,10 +379,10 @@ export class IosSimulator {
       withUdid([
         'ui',
         'swipe',
-        String(coord(event.x, frame.width)),
-        String(coord(event.y, frame.height)),
-        String(coord(event.x2, frame.width)),
-        String(coord(event.y2, frame.height)),
+        String(coord(event.x, pixels.width)),
+        String(coord(event.y, pixels.height)),
+        String(coord(event.x2, pixels.width)),
+        String(coord(event.y2, pixels.height)),
         '--duration',
         seconds,
       ]),
@@ -325,8 +395,8 @@ export class IosSimulator {
    * idb ui tap/swipe use screen points while screenshots are pixels.
    * Tall iPhones (11 Pro and newer) are 3x; SE/XR/11-class phones are 2x.
    */
-  private idbDivisor(frame: Frame): number {
-    return frame.height > 2000 ? 3 : 2;
+  private idbDivisor(screenshotHeight: number): number {
+    return screenshotHeight > 2000 ? 3 : 2;
   }
 
   private idbCoordinate(value: number, max: number, divisor: number): number {
@@ -365,6 +435,7 @@ export class IosSimulator {
   async stop(): Promise<void> {
     this.running = false;
     this.currentFrame = null;
+    this.devicePixels = null;
     try {
       await this.run(['xcrun', 'simctl', 'shutdown', this.device.udid], 30_000);
     } catch {}

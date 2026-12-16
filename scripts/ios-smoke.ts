@@ -7,7 +7,7 @@ import { SimulatorManager } from '../server/utils/simulator-manager';
 async function main(): Promise<void> {
   const manager = new SimulatorManager();
   try {
-    const result = await new Promise<{ device: string; width: number; height: number; bytes: number; data: string }>(
+    const result = await new Promise<{ device: string; width: number; height: number; bytes: number; data: string; mime: string }>(
       (resolve, reject) => {
         const timer = setTimeout(
           () => reject(new Error('Timed out after 480s waiting for the simulator frame')),
@@ -32,20 +32,20 @@ async function main(): Promise<void> {
           clearTimeout(timer);
           unsubscribe();
           const bytes = Buffer.from(msg.data, 'base64').length;
-          if (msg.mime !== 'image/png' || !(msg.width > 100) || !(msg.height > 100) || bytes < 100) {
+          if (!['image/png', 'image/jpeg'].includes(msg.mime) || !(msg.width > 100) || !(msg.height > 100) || bytes < 100) {
             reject(new Error(`Invalid frame: ${msg.mime} ${msg.width}x${msg.height}, ${bytes} bytes`));
             return;
           }
-          resolve({ device: deviceLabel, width: msg.width, height: msg.height, bytes, data: msg.data });
+          resolve({ device: deviceLabel, width: msg.width, height: msg.height, bytes, data: msg.data, mime: msg.mime });
         });
       },
     );
     const artifactDir = join(process.cwd(), 'artifacts');
     mkdirSync(artifactDir, { recursive: true });
-    const artifactPath = join(artifactDir, 'ios-simulator-smoke.png');
+    const artifactPath = join(artifactDir, result.mime === 'image/jpeg' ? 'ios-simulator-smoke.jpg' : 'ios-simulator-smoke.png');
     writeFileSync(artifactPath, Buffer.from(result.data, 'base64'));
     console.log(
-      `iOS simulator smoke OK: ${result.device} — ${result.width}x${result.height}, ${result.bytes} byte PNG frame -> ${artifactPath}`,
+      `iOS simulator smoke OK: ${result.device} — ${result.width}x${result.height}, ${result.bytes} byte image frame -> ${artifactPath}`,
     );
     await manager.stop();
   } finally {

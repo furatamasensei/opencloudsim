@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   decode,
   IosSimulator,
+  jpegSize,
   parseSimctlDevices,
   pickDevice,
   pngSize,
@@ -26,6 +27,13 @@ function fakePng(width: number, height: number, salt = 0): Uint8Array {
 
 function ok(stdout = ''): ExecResult {
   return { code: 0, stdout: new TextEncoder().encode(stdout), stderr: '' };
+}
+
+function fakeJpeg(width: number, height: number): Uint8Array {
+  return new Uint8Array([
+    0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, (height >> 8) & 0xff, height & 0xff, (width >> 8) & 0xff, width & 0xff,
+    0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
+  ]);
 }
 
 const SIMCTL_LIST = JSON.stringify({
@@ -68,6 +76,8 @@ describe('simctl parsing', () => {
     expect(pngSize(fakePng(1179, 2556))).toEqual({ width: 1179, height: 2556 });
     expect(pngSize(new Uint8Array(40))).toBeNull();
     expect(pngSize(fakePng(0, 10))).toBeNull();
+    expect(jpegSize(fakeJpeg(414, 900))).toEqual({ width: 414, height: 900 });
+    expect(jpegSize(fakePng(10, 10))).toBeNull();
   });
 });
 
@@ -174,5 +184,32 @@ describe('IosSimulator with a stubbed simctl command runner', () => {
     await sim.input({ type: 'touch', action: 'tap', x: 0.5, y: 0.5 });
     const tap = fake.calls.find((c) => c[0] === '/fake/idb' && c[2] === 'tap');
     expect(tap).toEqual(['/fake/idb', 'ui', 'tap', '197', '426', '--udid', 'SIM-26']);
+  });
+
+  test('downscales frames to JPEG with sips while keeping full-resolution input coordinates', async () => {
+    const fake = createFake();
+    const run: ExecFn = async (cmd) => {
+      if (cmd[0] === '/usr/bin/sips') {
+        fake.calls.push(cmd);
+        const out = cmd[cmd.indexOf('--out') + 1]!;
+        await Bun.write(out, fakeJpeg(414, 900));
+        return ok();
+      }
+      return fake.run(cmd);
+    };
+    const sim = new IosSimulator(
+      { udid: 'SIM-JPG', name: 'iPhone 16 Pro', runtime: 'iOS 26 2', state: 'Shutdown' },
+      { run, idbPath: '/fake/idb' },
+    );
+    const first = await sim.start();
+    expect(first.mime).toBe('image/jpeg');
+    expect(first.width).toBe(414);
+    expect(first.height).toBe(900);
+    expect(fake.calls.some((c) => c[0] === '/usr/bin/sips' && c.includes('900') && c.includes('jpeg'))).toBe(true);
+
+    await sim.input({ type: 'touch', action: 'tap', x: 0.5, y: 0.5 });
+    const tap = fake.calls.find((c) => c[0] === '/fake/idb' && c[2] === 'tap');
+    // devicePixels is still 1179x2556, so points use /3, not /2 from the 900px-high JPEG.
+    expect(tap).toEqual(['/fake/idb', 'ui', 'tap', '197', '426', '--udid', 'SIM-JPG']);
   });
 });
