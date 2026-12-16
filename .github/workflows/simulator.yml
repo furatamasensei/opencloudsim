@@ -36,18 +36,14 @@ jobs:
         run: brew install cloudflared
       - name: Install idb for touch and text input (best effort)
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: |
-          brew tap facebook/fb
-          brew install idb-companion
-          python3 -m pip install --user --break-system-packages fb-idb || python3 -m pip install --user fb-idb
-          IDB="$(command -v idb || find "$HOME/Library/Python" -name idb -type f 2>/dev/null | head -n 1 || true)"
-          if [ -n "$IDB" ]; then
-            echo "$(dirname "$IDB")" >> "$GITHUB_PATH"
-            echo "idb available at $IDB"
-          else
-            echo "idb CLI not found; touch/text input will be unavailable"
-          fi
+          set -x
+          brew tap meta/fb
+          brew trust meta/fb
+          brew install meta/fb/idb
+          idb --help | head -n 5 || true
+          idb_companion --version || true
       - name: Run live simulator session
         env:
           SESSION_MINUTES: ${{ inputs.minutes }}

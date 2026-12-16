@@ -294,10 +294,11 @@ export class IosSimulator {
     }
     const frame = this.currentFrame;
     if (!frame) throw new Error('No simulator frame captured yet');
-    const px = (value: number, max: number) => Math.min(max - 1, Math.max(0, Math.round(value * max)));
+    const divisor = this.idbDivisor(frame);
+    const coord = (value: number, max: number) => this.idbCoordinate(value, max, divisor);
     if (event.action === 'tap') {
       const res = await this.run(
-        withUdid(['ui', 'tap', String(px(event.x, frame.width)), String(px(event.y, frame.height))]),
+        withUdid(['ui', 'tap', String(coord(event.x, frame.width)), String(coord(event.y, frame.height))]),
         15_000,
       );
       if (res.code !== 0) throw new Error(tail(res.stderr || decode(res.stdout)) || 'idb tap failed');
@@ -308,16 +309,32 @@ export class IosSimulator {
       withUdid([
         'ui',
         'swipe',
-        String(px(event.x, frame.width)),
-        String(px(event.y, frame.height)),
-        String(px(event.x2, frame.width)),
-        String(px(event.y2, frame.height)),
+        String(coord(event.x, frame.width)),
+        String(coord(event.y, frame.height)),
+        String(coord(event.x2, frame.width)),
+        String(coord(event.y2, frame.height)),
         '--duration',
         seconds,
       ]),
       20_000,
     );
     if (res.code !== 0) throw new Error(tail(res.stderr || decode(res.stdout)) || 'idb swipe failed');
+  }
+
+  /**
+   * idb HID coordinates: iOS 26 simulators expect screenshot pixels / 2 (facebook/idb#964);
+   * older runtimes expect points, approximated from the screenshot size (3x on tall iPhones).
+   */
+  private idbDivisor(frame: Frame): number {
+    const match = this.device.runtime.match(/iOS (\d+)/);
+    const major = match ? Number(match[1]) : 0;
+    if (major >= 26) return 2;
+    return frame.height > 2000 ? 3 : 2;
+  }
+
+  private idbCoordinate(value: number, max: number, divisor: number): number {
+    const limit = Math.max(0, Math.round(max / divisor) - 1);
+    return Math.min(limit, Math.max(0, Math.round((value * max) / divisor)));
   }
 
   /** Installs a zipped simulator .app bundle and launches it when its bundle id can be read. */
