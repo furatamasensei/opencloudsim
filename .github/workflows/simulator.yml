@@ -52,8 +52,12 @@ jobs:
               rank = runtime.rsplit(".", 1)[-1]
               for item in items:
                   if item.get("isAvailable") and item["name"].startswith("iPhone"):
-                      candidates.append((item["name"] != "iPhone 16 Pro", rank, item["udid"]))
-          print(min(candidates)[2] if candidates else "")
+                      candidates.append((item["name"], rank, item["udid"]))
+          # The server keeps one device per name from the newest runtime, so pin exactly that one.
+          preferred = [c for c in candidates if c[0] == "iPhone 16 Pro"]
+          pool = preferred or candidates
+          best = max(pool, key=lambda c: c[1]) if pool else None
+          print(best[2] if best else "")
           PY
           UDID="$(cat /tmp/device.txt)"
           if [ -z "$UDID" ]; then echo "No available iPhone simulator"; exit 1; fi
