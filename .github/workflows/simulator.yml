@@ -34,15 +34,66 @@ jobs:
           if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
           xcrun simctl list runtimes | grep -E "iOS |Compatible" | head -n 12 || true
+      - name: Pre-boot the simulator (overlaps with install, build and idb setup)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > /tmp/device.txt
+          import json, subprocess
+          devices = json.loads(
+              subprocess.run(
+                  ["xcrun", "simctl", "list", "devices", "available", "-j"],
+                  capture_output=True, text=True, check=True,
+              ).stdout
+          )["devices"]
+          candidates = []
+          for runtime, items in devices.items():
+              if "iOS" not in runtime:
+                  continue
+              rank = runtime.rsplit(".", 1)[-1]
+              for item in items:
+                  if item.get("isAvailable") and item["name"].startswith("iPhone"):
+                      candidates.append((item["name"] != "iPhone 16 Pro", rank, item["udid"]))
+          print(min(candidates)[2] if candidates else "")
+          PY
+          UDID="$(cat /tmp/device.txt)"
+          if [ -z "$UDID" ]; then echo "No available iPhone simulator"; exit 1; fi
+          echo "Pre-booting $UDID"
+          echo "IOS_SIM_DEVICE=$UDID" >> "$GITHUB_ENV"
+          nohup xcrun simctl boot "$UDID" > /tmp/preboot.log 2>&1 &
+          disown $! 2>/dev/null || true
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - uses: actions/cache@v4
+        with:
+          path: |
+            node_modules
+            ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - name: Install dependencies and build
         run: |
           bun install --frozen-lockfile
           bun run build
-      - name: Install cloudflared
-        run: brew install cloudflared
+      - uses: actions/cache@v4
+        with:
+          path: ~/bin/cloudflared
+          key: cloudflared-darwin-arm64-v1
+      - name: Install cloudflared (cached binary, no brew)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          if [ ! -x "$HOME/bin/cloudflared" ]; then
+            curl -fsSL -o /tmp/cloudflared.tgz https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz
+            tar -xzf /tmp/cloudflared.tgz -C "$HOME/bin"
+          fi
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/cloudflared" --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/idb
+            ~/Library/Caches/pip
+          key: idb-1.7.8-${{ runner.os }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -53,8 +104,10 @@ jobs:
           set -x
           IDB_VERSION=1.7.8
           mkdir -p "$HOME/.local/idb"
-          curl -fsSL -o /tmp/idb-companion.tar.gz "https://github.com/facebook/idb/releases/download/v${IDB_VERSION}/idb-companion.macos-arm64.tar.gz"
-          tar -xzf /tmp/idb-companion.tar.gz -C "$HOME/.local/idb"
+          if [ ! -x "$HOME/.local/idb/idb_companion" ]; then
+            curl -fsSL -o /tmp/idb-companion.tar.gz "https://github.com/facebook/idb/releases/download/v${IDB_VERSION}/idb-companion.macos-arm64.tar.gz"
+            tar -xzf /tmp/idb-companion.tar.gz -C "$HOME/.local/idb"
+          fi
           ls -la "$HOME/.local/idb" | head -n 12
           echo "$HOME/.local/idb" >> "$GITHUB_PATH"
           WHEEL="https://github.com/facebook/idb/releases/download/v${IDB_VERSION}/fb_idb-${IDB_VERSION}-py3-none-any.whl"
@@ -111,25 +164,10 @@ jobs:
           fi
 
           echo "Booting the native iOS Simulator on the runner..."
-          curl -fsS -X POST http://127.0.0.1:3000/api/simulator/start >/dev/null
-          booted=0
-          for i in $(seq 1 300); do
-            state="$(curl -fsS http://127.0.0.1:3000/api/simulator || true)"
-            if echo "$state" | grep -q '"state":"running"'; then booted=1; break; fi
-            if echo "$state" | grep -q '"state":"error"'; then
-              echo "$state"
-              echo "Simulator failed to boot"
-              cat /tmp/opencloudsim.log
-              exit 1
-            fi
-            sleep 2
-          done
-          if [ "$booted" -ne 1 ]; then
-            echo "Simulator did not become ready in time"
-            exit 1
-          fi
-          echo "Simulator is running."
-
+          # The POST only resolves once the device is booted, so it runs in the background while
+          # the tunnel comes up; pre-booted devices make this return fast.
+          curl -fsS -X POST http://127.0.0.1:3000/api/simulator/start >/dev/null 2>&1 &
+          disown $! 2>/dev/null || true
           start_tunnel() {
             local attempt i code
             TUNNEL_KIND=""
@@ -219,6 +257,24 @@ jobs:
             exit 1
           fi
           echo "Tunnel ready ($TUNNEL_KIND): $URL"
+
+          booted=0
+          for i in $(seq 1 300); do
+            state="$(curl -fsS http://127.0.0.1:3000/api/simulator || true)"
+            if echo "$state" | grep -q '"state":"running"'; then booted=1; break; fi
+            if echo "$state" | grep -q '"state":"error"'; then
+              echo "$state"
+              echo "Simulator failed to boot"
+              tail -n 60 /tmp/opencloudsim.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$booted" -ne 1 ]; then
+            echo "Simulator did not become ready in time"
+            exit 1
+          fi
+          echo "Simulator is running."
 
           echo "LIVE_URL=$URL" > live-url.txt
           git add -f live-url.txt
