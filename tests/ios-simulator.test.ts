@@ -127,6 +127,32 @@ describe('IosSimulator with a stubbed simctl command runner', () => {
     expect(fake.calls.some((c) => c[2] === 'shutdown' && c[3] === 'SIM-1')).toBe(true);
   });
 
+  test('keeps retrying the first screenshot after a hung capture', async () => {
+    let shots = 0;
+    const run: ExecFn = async (cmd) => {
+      if (cmd[0] === 'xcrun' && cmd[2] === 'io' && cmd[4] === 'screenshot') {
+        shots++;
+        // The first two captures hang before a display surface exists; the third succeeds.
+        if (shots < 3) return { code: -1, stdout: new Uint8Array(), stderr: 'Timed out after 20000ms' };
+        await Bun.write(cmd[cmd.length - 1]!, fakePng(1179, 2556));
+        return ok();
+      }
+      if (cmd[0] === 'xcrun' && ['boot', 'bootstatus', 'shutdown'].includes(cmd[2] ?? '')) return ok();
+      if (cmd[0] === '/usr/bin/sips') {
+        await Bun.write(cmd[cmd.length - 1]!, fakeJpeg(414, 900));
+        return ok();
+      }
+      return { code: 1, stdout: new Uint8Array(), stderr: 'unexpected command ' + cmd.join(' ') };
+    };
+    const sim = new IosSimulator(
+      { udid: 'SIM-1', name: 'iPhone 16', runtime: 'iOS 18 0', state: 'Shutdown' },
+      { run, idbPath: null },
+    );
+    const first = await sim.start();
+    expect(shots).toBe(3);
+    expect(first).toMatchObject({ width: 414, height: 900, mime: 'image/jpeg' });
+  }, 20_000);
+
   test('reports boot failures with the simctl reason', async () => {
     const run: ExecFn = async (cmd) => {
       if (cmd[2] === 'bootstatus') return { code: 1, stdout: new Uint8Array(), stderr: 'Unable to boot device' };

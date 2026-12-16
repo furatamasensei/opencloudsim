@@ -243,6 +243,7 @@ export class IosSimulator {
   private lastCaptureError: string | null = null;
   private readonly run: ExecFn;
   private readonly bootTimeoutMs: number;
+  private readonly firstFrameTimeoutMs: number;
   private readonly idbPath: string | null;
   private readonly maxFrameEdge: number;
   private readonly jpegQuality: number;
@@ -255,6 +256,7 @@ export class IosSimulator {
     // Cold first boots on CI runners can take several minutes.
     this.bootTimeoutMs = opts.bootTimeoutMs ?? Number(process.env.IOS_BOOT_TIMEOUT_MS ?? 360_000);
     this.idbPath = opts.idbPath !== undefined ? opts.idbPath : findExecutable('idb');
+    this.firstFrameTimeoutMs = Number(process.env.IOS_FIRST_FRAME_TIMEOUT_MS ?? 180_000);
     this.maxFrameEdge = Number(process.env.IOS_FRAME_MAX_EDGE ?? 900);
     this.jpegQuality = Math.min(100, Math.max(20, Number(process.env.IOS_JPEG_QUALITY ?? 55)));
   }
@@ -276,8 +278,13 @@ export class IosSimulator {
     if (status.code !== 0) {
       throw new Error(`iOS Simulator failed to boot: ${tail(status.stderr || decode(status.stdout)) || 'bootstatus failed'}`);
     }
-    // A freshly booted Simulator can need a moment before its display produces a frame.
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    // Simulator.app owns the host display: without it a freshly booted device can keep
+    // `simctl io screenshot` waiting for screen surfaces until it times out.
+    await this.run(['open', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', this.device.udid], 15_000);
+    // The first frame can lag bootstatus by a minute on a cold CI runner, so keep retrying
+    // until the budget runs out instead of giving up after a few attempts.
+    const deadline = Date.now() + this.firstFrameTimeoutMs;
+    for (let attempt = 1; ; attempt++) {
       const first = await this.capture();
       if (first) {
         this.running = true;
@@ -285,10 +292,11 @@ export class IosSimulator {
         void this.ensureWorker().catch(() => {});
         return first;
       }
-      if (attempt < 3) await delay(2000);
+      if (Date.now() >= deadline) break;
+      await delay(Math.min(5_000, attempt * 1_000));
     }
     throw new Error(
-      `Booted the simulator, but could not capture a screenshot: ${this.lastCaptureError ?? 'unknown error'}`,
+      `Booted the simulator, but could not capture a screenshot within ${Math.round(this.firstFrameTimeoutMs / 1000)}s: ${this.lastCaptureError ?? 'unknown error'}`,
     );
   }
 
@@ -299,7 +307,8 @@ export class IosSimulator {
     const pngFile = join(dir, `ios-${id}.png`);
     const jpgFile = join(dir, `ios-${id}.jpg`);
     try {
-      const res = await this.run(['xcrun', 'simctl', 'io', this.device.udid, 'screenshot', pngFile], 30_000);
+      // A hung screenshot means no display surface yet: fail fast so the retry loop can try again.
+      const res = await this.run(['xcrun', 'simctl', 'io', this.device.udid, 'screenshot', pngFile], 20_000);
       if (res.code !== 0) {
         this.lastCaptureError = `simctl screenshot failed (exit ${res.code}): ${tail(res.stderr || decode(res.stdout)) || 'no output'}`;
         return null;

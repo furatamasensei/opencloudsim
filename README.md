@@ -93,6 +93,7 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 | `PORT` | `3000` | Nuxt/Nitro server port |
 | `IOS_SIM_DEVICE` | first available iPhone | Simulator name or UDID |
 | `IOS_BOOT_TIMEOUT_MS` | `360000` | `simctl bootstatus` timeout |
+| `IOS_FIRST_FRAME_TIMEOUT_MS` | `180000` | How long to keep retrying `simctl screenshot` for the first frame after boot |
 | `IOS_FRAME_MAX_EDGE` | `900` | Longest edge of streamed JPEG frames |
 | `IOS_JPEG_QUALITY` | `55` | `sips` JPEG quality (20-100) |
 
