@@ -5,15 +5,33 @@ import { getSimulatorManager } from '../utils/simulator-manager';
 export default defineWebSocketHandler({
   open(peer) {
     const manager = getSimulatorManager();
+    // How much video the tunnel has not drained yet: a growing buffer is the delay users feel.
+    const stats = { bytes: 0, maxBuffered: 0 };
+    const bufferedBytes = () => {
+      const ws = (peer as unknown as { _internal?: { ws?: { bufferedAmount?: number } } })._internal?.ws;
+      return typeof ws?.bufferedAmount === 'number' ? ws.bufferedAmount : 0;
+    };
+    const statsTimer = setInterval(() => {
+      if (!stats.bytes) return;
+      console.log(
+        `[opencloudsim] video out ${Math.round(stats.bytes / 5 / 1024)} KB/s, socket buffer max ${Math.round(stats.maxBuffered / 1024)} KB`,
+      );
+      stats.bytes = 0;
+      stats.maxBuffered = 0;
+    }, 5000);
     const send = (message: unknown) => {
       try {
         if (message instanceof Uint8Array) {
-          peer.send(Buffer.from(message.buffer, message.byteOffset, message.byteLength));
+          const buffer = Buffer.from(message.buffer, message.byteOffset, message.byteLength);
+          stats.bytes += buffer.length;
+          stats.maxBuffered = Math.max(stats.maxBuffered, bufferedBytes());
+          peer.send(buffer);
         } else {
           peer.send(JSON.stringify(message));
         }
       } catch {}
     };
+    peer.context.statsTimer = statsTimer;
     peer.context.unsubscribe = manager.subscribe(send);
     // Keeps WebSocket connections alive through tunnels/proxies while the screen is static.
     peer.context.pingTimer = setInterval(() => {
@@ -33,6 +51,8 @@ export default defineWebSocketHandler({
     if (payload.type === 'input') manager.input(payload.event);
   },
   close(peer) {
+    const statsTimer = peer.context.statsTimer;
+    if (statsTimer) clearInterval(statsTimer as ReturnType<typeof setInterval>);
     const pingTimer = peer.context.pingTimer;
     if (pingTimer) clearInterval(pingTimer as ReturnType<typeof setInterval>);
     const unsubscribe = peer.context.unsubscribe;

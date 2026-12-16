@@ -103,6 +103,7 @@ export class SimulatorManager {
   private capturing = false;
   private video: IdbVideoStreamer | null = null;
   private videoActive = false;
+  private videoStatsTimer: ReturnType<typeof setInterval> | null = null;
   private readonly subscribers = new Set<SimulatorSubscriber>();
   private readonly opts: ManagerOptions;
   private readonly frameIntervalMs: number;
@@ -382,6 +383,13 @@ export class SimulatorManager {
     const sim = this.sim;
     const idb = sim?.idbExecutable;
     if (!sim || !idb || process.env.IOS_VIDEO === '0') return;
+    const stats = { aus: 0, bytes: 0 };
+    this.videoStatsTimer = setInterval(() => {
+      if (!stats.aus) return;
+      this.log(`video ${(stats.aus / 5).toFixed(1)} fps, ${Math.round(stats.bytes / 5 / 1024)} KB/s`);
+      stats.aus = 0;
+      stats.bytes = 0;
+    }, 5000);
     let streamer: IdbVideoStreamer;
     streamer = new IdbVideoStreamer(
       idb,
@@ -399,6 +407,8 @@ export class SimulatorManager {
           out[0] = 1;
           out[1] = unit.key ? 1 : 0;
           out.set(unit.data, 2);
+          stats.aus++;
+          stats.bytes += out.length;
           this.broadcast(out);
         },
         onStop: (reason) => {
@@ -417,6 +427,10 @@ export class SimulatorManager {
   }
 
   private stopVideo(notify: boolean): void {
+    if (this.videoStatsTimer) {
+      clearInterval(this.videoStatsTimer);
+      this.videoStatsTimer = null;
+    }
     const current = this.video;
     this.video = null;
     const wasActive = this.videoActive;

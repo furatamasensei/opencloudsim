@@ -68,6 +68,11 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let decoderReady = false;
   let awaitingKey = true;
   let lastInputSentAt = 0;
+  let inputSocket: WebSocket | null = null;
+  let lastDecodedAt = 0;
+  let gapSum = 0;
+  let gapMax = 0;
+  let gapCount = 0;
 
   function showOverlay(text: string, spin: boolean) {
     overlayVisible.value = true;
@@ -122,6 +127,19 @@ export const useSimulatorStore = defineStore('simulator', () => {
                 canvas.height = decoded.displayHeight;
               }
               ctx.drawImage(decoded, 0, 0);
+              const now = performance.now();
+              if (lastDecodedAt > 0) {
+                const gap = now - lastDecodedAt;
+                gapSum += gap;
+                gapMax = Math.max(gapMax, gap);
+                if (++gapCount >= 30) {
+                  console.info('[ocs:video] frames', `avg=${Math.round(gapSum / gapCount)}ms`, `max=${Math.round(gapMax)}ms`, `queue=${decoder?.decodeQueueSize ?? 0}`);
+                  gapSum = 0;
+                  gapMax = 0;
+                  gapCount = 0;
+                }
+              }
+              lastDecodedAt = now;
               hasVideo.value = true;
               overlayVisible.value = false;
               spinning.value = false;
@@ -193,13 +211,29 @@ export const useSimulatorStore = defineStore('simulator', () => {
   }
 
   function send(event: unknown) {
-    if (socket && socket.readyState === WebSocket.OPEN) {
+    // The input socket is separate so a tap never queues behind video frames.
+    const target = inputSocket && inputSocket.readyState === WebSocket.OPEN ? inputSocket : socket;
+    if (target && target.readyState === WebSocket.OPEN) {
       lastInputSentAt = performance.now();
       console.info('[ocs:input] send', JSON.stringify(event));
-      socket.send(JSON.stringify({ type: 'input', event }));
+      target.send(JSON.stringify({ type: 'input', event }));
     } else {
       console.info('[ocs:input] dropped (socket not open)', JSON.stringify(event));
     }
+  }
+
+  function connectInput() {
+    if (typeof window === 'undefined' || inputSocket) return;
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws-input`);
+    inputSocket = ws;
+    ws.onclose = () => {
+      if (inputSocket === ws) inputSocket = null;
+      if (wanted) setTimeout(connectInput, 1500);
+    };
+    ws.onerror = () => {
+      // onclose handles reconnecting.
+    };
   }
 
   function connect() {
@@ -207,6 +241,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
     if (typeof window === 'undefined') return;
     if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
 
+    connectInput();
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
     ws.binaryType = 'arraybuffer';
@@ -259,8 +294,11 @@ export const useSimulatorStore = defineStore('simulator', () => {
     stopVideo();
     const ws = socket;
     socket = null;
+    const input = inputSocket;
+    inputSocket = null;
     try {
       ws?.close();
+      input?.close();
     } catch {}
   }
 
