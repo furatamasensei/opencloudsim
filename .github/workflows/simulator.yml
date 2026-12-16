@@ -69,6 +69,8 @@ jobs:
         with:
           bun-version: latest
       - uses: actions/cache@v4
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           path: |
             node_modules
@@ -79,6 +81,8 @@ jobs:
           bun install --frozen-lockfile
           bun run build
       - uses: actions/cache@v4
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           path: ~/bin/cloudflared
           key: cloudflared-darwin-arm64-v1
@@ -93,6 +97,8 @@ jobs:
           echo "$HOME/bin" >> "$GITHUB_PATH"
           "$HOME/bin/cloudflared" --version
       - uses: actions/cache@v4
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           path: |
             ~/.local/idb
