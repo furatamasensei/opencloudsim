@@ -1,8 +1,14 @@
 // Builds the headless node binary with the JS bundle obfuscated before compiling.
+// Usage: node scripts/build-node.mjs [darwin-arm64|darwin-x64]   (legacy dist/opencloudsim-node-<target>)
+//        node scripts/build-node.mjs --all                        (dist/opencloudsim-darwin-arm64 and -x64)
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 
-const target = process.argv[2] ?? 'darwin-arm64';
+const rawArgs = process.argv.slice(2);
+const all = rawArgs.includes('--all') || rawArgs.includes('all');
+const targetArg = rawArgs.find((arg) => !arg.startsWith('--') && arg !== 'all');
+const targets = all ? ['darwin-arm64', 'darwin-x64'] : [targetArg ?? 'darwin-arm64'];
+
 mkdirSync('dist', { recursive: true });
 const bundle = 'dist/node-bundle.js';
 const obf = 'dist/node-bundle.obf.js';
@@ -36,6 +42,9 @@ execFileSync(
   ],
   { stdio: 'inherit', shell: process.platform === 'win32' },
 );
-execFileSync('bun', ['build', '--compile', '--target=bun-' + target, obf, '--outfile', `dist/opencloudsim-node-${target}`], {
-  stdio: 'inherit',
-});
+for (const target of targets) {
+  const outfile = all ? `dist/opencloudsim-${target}` : `dist/opencloudsim-node-${target}`;
+  execFileSync('bun', ['build', '--compile', '--target=bun-' + target, obf, '--outfile', outfile], {
+    stdio: 'inherit',
+  });
+}

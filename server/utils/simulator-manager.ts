@@ -26,6 +26,9 @@ export interface ManagerOptions {
   idbPath?: string | null;
   frameIntervalMs?: number;
   bootTimeoutMs?: number;
+  healthIntervalMs?: number;
+  rebootBaseMs?: number;
+  rebootMaxMs?: number;
   log?: (message: string) => void;
 }
 
@@ -76,6 +79,14 @@ export class SimulatorManager {
   private lastFrameHash = '';
   private starting: Promise<void> | null = null;
   private frameTimer: ReturnType<typeof setInterval> | null = null;
+  private healthTimer: ReturnType<typeof setInterval> | null = null;
+  private rebootTimer: ReturnType<typeof setTimeout> | null = null;
+  private rebooting = false;
+  private stopping = false;
+  private rebootDelayMs: number;
+  private readonly healthIntervalMs: number;
+  private readonly rebootBaseMs: number;
+  private readonly rebootMaxMs: number;
   private capturing = false;
   private video: IdbVideoStreamer | null = null;
   private videoActive = false;
@@ -99,6 +110,10 @@ export class SimulatorManager {
     const hasXcrun = opts.hasXcrun ?? findExecutable('xcrun') !== null;
     this.supported = nativeIosSupported(this.platform, hasXcrun);
     this.frameIntervalMs = opts.frameIntervalMs ?? 150;
+    this.healthIntervalMs = opts.healthIntervalMs ?? 10_000;
+    this.rebootBaseMs = opts.rebootBaseMs ?? 2_000;
+    this.rebootMaxMs = opts.rebootMaxMs ?? 30_000;
+    this.rebootDelayMs = this.rebootBaseMs;
     this.log = opts.log ?? ((message) => console.log(`[opencloudsim] ${message}`));
     this.state = this.supported ? 'stopped' : 'unavailable';
     this.error = this.supported ? null : this.waitingMessage();
@@ -223,7 +238,9 @@ export class SimulatorManager {
       this.broadcastState();
       return Promise.resolve();
     }
-    if (this.state === 'running' || this.starting) return this.starting ?? Promise.resolve();
+    if (this.state === 'running' || this.starting || this.rebooting || this.rebootTimer !== null) {
+      return this.starting ?? Promise.resolve();
+    }
 
     this.state = 'booting';
     this.error = null;
@@ -254,12 +271,16 @@ export class SimulatorManager {
         this.lastFrame = firstMessage;
         this.lastFrameHash = hashFrame(first.data);
         this.state = 'running';
+        this.error = null;
+        this.rebootDelayMs = this.rebootBaseMs;
         this.log(`simulator running: ${this.sim.device.name} (${this.sim.device.runtime})`);
         this.startFrameLoop();
+        this.startHealthLoop();
         this.broadcastState();
         this.broadcast(firstMessage);
         if (this.subscribers.size > 0) this.restartVideo();
       } catch (error) {
+        this.stopHealthLoop();
         this.error = errorMessage(error);
         this.state = 'error';
         this.log(`simulator failed: ${this.error}`);
@@ -387,7 +408,9 @@ export class SimulatorManager {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true;
     this.stopVideo(false);
+    this.stopHealthLoop();
     if (this.node) {
       const send = this.node;
       this.node = null;
@@ -400,6 +423,7 @@ export class SimulatorManager {
         send({ type: 'stop' });
       } catch {}
       this.broadcastState();
+      this.stopping = false;
       return;
     }
     // Let an in-flight boot settle first so no simulator is left booted and untracked.
@@ -414,18 +438,22 @@ export class SimulatorManager {
     this.error = this.supported ? null : this.waitingMessage();
     if (current) await current.stop().catch(() => {});
     this.broadcastState();
+    this.stopping = false;
   }
 
   /** Stops timers, subscribers and the simulator (used by tests). */
   async dispose(): Promise<void> {
+    this.stopping = true;
     this.stopVideo(false);
-    this.stopFrameLoop();
+    this.stopHealthLoop();
     if (this.starting) await this.starting.catch(() => {});
+    this.stopFrameLoop();
     const current = this.sim;
     this.sim = null;
     this.node = null;
     this.subscribers.clear();
     if (current) await current.stop().catch(() => {});
+    this.stopping = false;
   }
 
   /** Starts (or restarts) the H.264 video stream for the current simulator. */
@@ -509,6 +537,7 @@ export class SimulatorManager {
             });
           }
           if (wasActive) this.broadcast({ type: 'video-stop' });
+          void this.checkHealth();
         },
       },
       this.log,
@@ -516,6 +545,94 @@ export class SimulatorManager {
     );
     this.video = streamer;
     streamer.start();
+  }
+
+  private startHealthLoop(): void {
+    if (this.healthTimer || !this.supported) return;
+    this.healthTimer = setInterval(() => void this.checkHealth(), this.healthIntervalMs);
+  }
+
+  private stopHealthLoop(): void {
+    if (this.healthTimer) {
+      clearInterval(this.healthTimer);
+      this.healthTimer = null;
+    }
+    if (this.rebootTimer) {
+      clearTimeout(this.rebootTimer);
+      this.rebootTimer = null;
+    }
+    this.rebootDelayMs = this.rebootBaseMs;
+  }
+
+  private async checkHealth(): Promise<void> {
+    if (this.stopping || this.rebooting || this.rebootTimer !== null) return;
+    if (this.state !== 'running' || !this.sim) return;
+    const sim = this.sim;
+    let alive = true;
+    try {
+      alive = await sim.isBooted();
+    } catch {
+      alive = false;
+    }
+    if (this.stopping || this.sim !== sim || this.state !== 'running' || this.rebooting) return;
+    if (!alive) this.recoverSimulator(`simulator lost: ${sim.device.name} (${sim.device.udid}); rebooting`);
+  }
+
+  /** Reboots the exact device that died; never starts a second simulator. */
+  private recoverSimulator(reason: string): void {
+    if (this.stopping || this.rebooting || !this.sim) return;
+    const sim = this.sim;
+    this.rebooting = true;
+    this.log(reason);
+    this.stopVideo(false);
+    this.stopFrameLoop();
+    this.state = 'booting';
+    this.error = null;
+    this.broadcastState();
+    let task: Promise<void> | undefined = undefined;
+    task = (async () => {
+      try {
+        await sim.stop().catch(() => {});
+        if (this.stopping || this.sim !== sim) return;
+        const first = await sim.start();
+        if (this.stopping || this.sim !== sim) return;
+        const firstMessage = this.frameMessage(first);
+        this.device = { name: sim.device.name, udid: sim.device.udid, runtime: sim.device.runtime };
+        this.lastFrame = firstMessage;
+        this.lastFrameHash = hashFrame(first.data);
+        this.state = 'running';
+        this.error = null;
+        this.rebootDelayMs = this.rebootBaseMs;
+        this.log(`simulator running: ${sim.device.name} (${sim.device.runtime})`);
+        this.startFrameLoop();
+        this.broadcastState();
+        this.broadcast(firstMessage);
+        if (this.subscribers.size > 0) this.restartVideo();
+      } catch (error) {
+        if (this.stopping || this.sim !== sim) return;
+        this.error = errorMessage(error);
+        this.log(`simulator reboot failed: ${this.error}`);
+        this.broadcastState();
+        this.scheduleReboot();
+      } finally {
+        if (this.starting === task) this.starting = null;
+        this.rebooting = false;
+      }
+    })();
+    this.starting = task;
+  }
+
+  private scheduleReboot(): void {
+    if (this.stopping || this.rebootTimer !== null) return;
+    const delay = this.rebootDelayMs;
+    this.rebootDelayMs = Math.min(this.rebootDelayMs * 2, this.rebootMaxMs);
+    this.log(`simulator reboot retry in ${delay}ms`);
+    this.rebootTimer = setTimeout(() => {
+      this.rebootTimer = null;
+      const sim = this.sim;
+      if (this.stopping || !sim || this.state !== 'booting') return;
+      this.recoverSimulator(`simulator lost: ${sim.device.name} (${sim.device.udid}); rebooting`);
+    }, delay);
   }
 
   /** Client-driven video rate: drop frame rate when input round-trips climb on slow links. */

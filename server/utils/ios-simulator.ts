@@ -191,7 +191,8 @@ export async function listIphones(run: ExecFn = exec): Promise<SimDevice[]> {
 }
 
 export function pickDevice(devices: SimDevice[], wanted?: string): SimDevice | null {
-  if (!wanted) return devices[0] ?? null;
+  // A device already booted (e.g. from a previous node run) is reused instead of booting a second one.
+  if (!wanted) return devices.find((device) => device.state === 'Booted') ?? devices[0] ?? null;
   return devices.find((device) => device.udid === wanted || device.name === wanted) ?? null;
 }
 
@@ -262,6 +263,24 @@ export class IosSimulator {
   /** Path to the idb CLI, or null when it is not installed (no touch / video streaming). */
   get idbExecutable(): string | null {
     return this.idbPath;
+  }
+
+  /** True while simctl reports this exact device as booted; false when it died or was shut down. */
+  async isBooted(): Promise<boolean> {
+    const res = await this.run(['xcrun', 'simctl', 'list', 'devices', '-j'], 30_000);
+    if (res.code !== 0) return false;
+    try {
+      const parsed = JSON.parse(decode(res.stdout)) as {
+        devices?: Record<string, Array<{ udid?: unknown; state?: unknown }>>;
+      };
+      for (const list of Object.values(parsed.devices ?? {})) {
+        if (!Array.isArray(list)) continue;
+        for (const device of list) {
+          if (device && device.udid === this.device.udid) return device.state === 'Booted';
+        }
+      }
+    } catch {}
+    return false;
   }
 
   /** Boots the device and returns the first real screenshot. */
