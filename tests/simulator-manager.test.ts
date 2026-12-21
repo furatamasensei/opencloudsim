@@ -32,6 +32,7 @@ async function waitFor<T>(fn: () => T | Promise<T>, timeoutMs = 4000): Promise<N
 function fakeSimctl() {
   const calls: string[][] = [];
   let shots = 0;
+  let booted = false;
   const run: ExecFn = async (cmd) => {
     calls.push(cmd);
     if (cmd[0] === 'xcrun' && cmd[2] === 'list') {
@@ -39,7 +40,7 @@ function fakeSimctl() {
         JSON.stringify({
           devices: {
             'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
-              { udid: 'SIM-1', name: 'iPhone 16', state: 'Shutdown', isAvailable: true },
+              { udid: 'SIM-1', name: 'iPhone 16', state: booted ? 'Booted' : 'Shutdown', isAvailable: true },
             ],
           },
         }),
@@ -50,7 +51,15 @@ function fakeSimctl() {
       await Bun.write(cmd[cmd.length - 1]!, fakePng(1179, 2556, shots));
       return ok();
     }
-    if (cmd[0] === 'xcrun' && ['boot', 'bootstatus', 'shutdown'].includes(cmd[2] ?? '')) return ok();
+    if (cmd[0] === 'xcrun' && cmd[2] === 'boot') {
+      booted = true;
+      return ok();
+    }
+    if (cmd[0] === 'xcrun' && cmd[2] === 'shutdown') {
+      booted = false;
+      return ok();
+    }
+    if (cmd[0] === 'xcrun' && cmd[2] === 'bootstatus') return ok();
     return { code: 1, stdout: new Uint8Array(), stderr: 'unexpected command ' + cmd.join(' ') };
   };
   return { run, calls };
@@ -234,5 +243,137 @@ describe('home button input', () => {
   test('accepts only the home button', () => {
     expect(parseSimInput({ type: 'button', button: 'home' })).toEqual({ type: 'button', button: 'home' });
     expect(parseSimInput({ type: 'button', button: 'lock' })).toBeNull();
+  });
+});
+
+
+describe('simulator crash recovery', () => {
+  test('reuses an already booted iPhone instead of booting another one', async () => {
+    const calls: string[][] = [];
+    const states: Record<string, string> = { 'SIM-1': 'Shutdown', 'SIM-2': 'Booted' };
+    let shots = 0;
+    const run: ExecFn = async (cmd) => {
+      calls.push(cmd);
+      if (cmd[0] === 'xcrun' && cmd[2] === 'list') {
+        return ok(
+          JSON.stringify({
+            devices: {
+              'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+                { udid: 'SIM-1', name: 'iPhone 15', state: states['SIM-1'], isAvailable: true },
+                { udid: 'SIM-2', name: 'iPhone 16 Pro', state: states['SIM-2'], isAvailable: true },
+              ],
+            },
+          }),
+        );
+      }
+      if (cmd[0] === 'xcrun' && cmd[2] === 'boot') {
+        states[cmd[3]!] = 'Booted';
+        return ok();
+      }
+      if (cmd[0] === 'xcrun' && cmd[2] === 'shutdown') {
+        states[cmd[3]!] = 'Shutdown';
+        return ok();
+      }
+      if (cmd[0] === 'xcrun' && cmd[2] === 'bootstatus') return ok();
+      if (cmd[0] === 'xcrun' && cmd[2] === 'io' && cmd[4] === 'screenshot') {
+        shots++;
+        await Bun.write(cmd[cmd.length - 1]!, fakePng(1179, 2556, shots));
+        return ok();
+      }
+      if (cmd[0] === 'open') return ok();
+      return { code: 1, stdout: new Uint8Array(), stderr: 'unexpected command ' + cmd.join(' ') };
+    };
+    const manager = new SimulatorManager({
+      platform: 'darwin',
+      hasXcrun: true,
+      run,
+      idbPath: null,
+      frameIntervalMs: 20,
+      healthIntervalMs: 50,
+      log: () => {},
+    });
+    try {
+      manager.subscribe(() => {});
+      await waitFor(() => manager.state === 'running');
+      expect(manager.snapshot().device?.udid).toBe('SIM-2');
+      const boots = calls.filter((c) => c[2] === 'boot').map((c) => c[3]);
+      expect(boots).toEqual(['SIM-2']);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  test('reboots the same device with backoff after the simulator dies', async () => {
+    let booted = false;
+    let dead = false;
+    let bootAttempts = 0;
+    let shots = 0;
+    const calls: string[][] = [];
+    const logs: string[] = [];
+    const run: ExecFn = async (cmd) => {
+      calls.push(cmd);
+      if (cmd[0] === 'xcrun' && cmd[2] === 'list') {
+        return ok(
+          JSON.stringify({
+            devices: {
+              'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+                { udid: 'SIM-1', name: 'iPhone 16', state: booted && !dead ? 'Booted' : 'Shutdown', isAvailable: true },
+              ],
+            },
+          }),
+        );
+      }
+      if (cmd[0] === 'xcrun' && cmd[2] === 'boot') {
+        bootAttempts++;
+        booted = true;
+        return ok();
+      }
+      if (cmd[0] === 'xcrun' && cmd[2] === 'bootstatus') {
+        if (bootAttempts === 2) return { code: 1, stdout: new Uint8Array(), stderr: 'reboot failed' };
+        dead = false;
+        booted = true;
+        return ok();
+      }
+      if (cmd[0] === 'xcrun' && cmd[2] === 'shutdown') {
+        booted = false;
+        return ok();
+      }
+      if (cmd[0] === 'xcrun' && cmd[2] === 'io' && cmd[4] === 'screenshot') {
+        shots++;
+        await Bun.write(cmd[cmd.length - 1]!, fakePng(1179, 2556, shots));
+        return ok();
+      }
+      if (cmd[0] === 'open') return ok();
+      return { code: 1, stdout: new Uint8Array(), stderr: 'unexpected command ' + cmd.join(' ') };
+    };
+    const manager = new SimulatorManager({
+      platform: 'darwin',
+      hasXcrun: true,
+      run,
+      idbPath: null,
+      frameIntervalMs: 20,
+      healthIntervalMs: 10,
+      rebootBaseMs: 20,
+      rebootMaxMs: 40,
+      log: (line) => logs.push(line),
+    });
+    try {
+      manager.subscribe(() => {});
+      await waitFor(() => manager.state === 'running');
+      expect(manager.snapshot().device?.udid).toBe('SIM-1');
+
+      dead = true;
+      await waitFor(() => logs.some((line) => line.includes('rebooting')), 2000);
+      await waitFor(() => bootAttempts >= 3 && manager.state === 'running' && !dead, 4000);
+
+      expect(manager.snapshot().device?.udid).toBe('SIM-1');
+      expect(logs.some((line) => line.includes('simulator reboot failed'))).toBe(true);
+      expect(logs.some((line) => line.includes('simulator reboot retry in 20ms'))).toBe(true);
+      const boots = calls.filter((c) => c[2] === 'boot').map((c) => c[3]);
+      expect(boots.every((udid) => udid === 'SIM-1')).toBe(true);
+      expect(boots).toEqual(['SIM-1', 'SIM-1', 'SIM-1']);
+    } finally {
+      await manager.dispose();
+    }
   });
 });
