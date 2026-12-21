@@ -126,7 +126,9 @@ cf deploy
 ```
 
 HTTP: `POST /api/auth/signup|login|logout`, `GET /api/me`, `GET /api/market/nodes?model=&ios=` (public),
-`GET|PATCH /api/my/nodes[/:id]`, `GET /api/my/nodes/:id/sessions`, `GET /api/nodes/:id`.
+`GET|PATCH /api/my/nodes[/:id]`, `GET /api/my/nodes/:id/sessions`, `GET /api/my/sessions`, `GET /api/my/usage`,
+`GET /api/nodes/:id`. Metering: billable ms = connected time minus node outages, price snapshotted at session start,
+cost and the 40% host share stored in micro-credits per session (`/?usage=1` shows totals).
 Web views: `/` marketplace, `/?mine=1` host's nodes, `/?node=<id>` session. Prices: `device_prices` (micro-credits/hour, `*` = default).
 Sockets: `/relay/node?nodeId=<id>` (Bearer host token) and `/relay/dev/<nodeId>` (`ocs_session` cookie).
 Protocol details: `specs/002-node-relay/contracts/`.

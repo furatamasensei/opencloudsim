@@ -27,7 +27,10 @@ onBeforeUnmount(() => {
   <main class="market">
     <header class="page-head">
       <h1>Nodes</h1>
-      <a href="/?mine=1">My nodes</a>
+      <nav class="page-links" aria-label="Account">
+        <a href="/?mine=1">My nodes</a>
+        <a href="/?usage=1">Usage</a>
+      </nav>
     </header>
     <div class="filters">
       <label>

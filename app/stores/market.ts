@@ -32,6 +32,9 @@ export interface NodeSession {
   endedAt: number | null;
   durationMs: number | null;
   endReason: string | null;
+  billableMs: number | null;
+  costCredits: number | null;
+  hostShareCredits: number | null;
 }
 
 export function formatPrice(pricePerHour: number): string {
@@ -48,7 +51,20 @@ export function formatDuration(ms: number): string {
   return hours > 0 ? `${hours}h ${minutes}m ${seconds}s` : `${minutes}m ${seconds}s`;
 }
 
-function errorFrom(data: any, fallback: string): string {
+export function formatCredits(credits: number): string {
+  return `${credits.toFixed(4)} credits`;
+}
+
+export function formatClock(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+}
+
+export function errorFrom(data: any, fallback: string): string {
   return typeof data?.error === 'string' ? data.error : fallback;
 }
 
