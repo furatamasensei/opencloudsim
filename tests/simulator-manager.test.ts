@@ -180,3 +180,51 @@ describe('SimulatorManager', () => {
     }
   });
 });
+
+describe('drag move coalescing', () => {
+  test('keeps one move in flight and only the newest waiting; release drops a stale move', async () => {
+    const manager = new SimulatorManager({ platform: 'darwin', hasXcrun: true, log: () => {} });
+    const sent: string[] = [];
+    let release: (() => void) | null = null;
+    const fakeSim = {
+      stop: async () => {},
+      input: (event: { action?: string; x?: number }) => {
+        sent.push(`${event.action}:${event.x}`);
+        return event.action === 'move' && !release ? new Promise<void>((r) => (release = r)) : Promise.resolve();
+      },
+    };
+    const internals = manager as unknown as { sim: unknown; state: string };
+    internals.sim = fakeSim;
+    internals.state = 'running';
+    const acks: Record<string, unknown>[] = [];
+    manager.subscribe((m) => {
+      if ((m as { type?: string }).type === 'input-ack') acks.push(m as Record<string, unknown>);
+    });
+
+    manager.input({ type: 'touch', action: 'down', x: 0.1, y: 0.5 });
+    for (const x of [0.2, 0.3, 0.4, 0.5]) manager.input({ type: 'touch', action: 'move', x, y: 0.5 });
+    // 0.2 is in flight; 0.3 and 0.4 were superseded by 0.5.
+    expect(sent).toEqual(['down:0.1', 'move:0.2']);
+    release!();
+    await waitFor(() => sent.length === 3);
+    expect(sent[2]).toBe('move:0.5');
+
+    // A move waiting when the finger lifts is dropped: the release carries the final point.
+    let hold: (() => void) | null = null;
+    fakeSim.input = (event: { action?: string; x?: number }) => {
+      sent.push(`${event.action}:${event.x}`);
+      return event.action === 'move' && !hold ? new Promise<void>((r) => (hold = r)) : Promise.resolve();
+    };
+    manager.input({ type: 'touch', action: 'move', x: 0.6, y: 0.5 });
+    await waitFor(() => sent.includes('move:0.6'));
+    manager.input({ type: 'touch', action: 'move', x: 0.7, y: 0.5 });
+    manager.input({ type: 'touch', action: 'up', x: 0.8, y: 0.5 });
+    hold!();
+    await waitFor(() => acks.some((a) => a.kind === 'touch:up'));
+    expect(sent).not.toContain('move:0.7');
+    expect(sent.at(-1)).toBe('up:0.8');
+    const up = acks.find((a) => a.kind === 'touch:up')!;
+    expect(up.moves).toMatchObject({ dropped: 3 });
+    await manager.dispose();
+  });
+});

@@ -379,7 +379,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
         const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
         console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
         if (msg.moves) {
-          console.info('[ocs:input] gesture', `moves=${String(msg.moves.count)}`, `slowest=${String(msg.moves.maxMs)}ms`, `maxQueued=${String(msg.moves.maxQueued)}`);
+          console.info('[ocs:input] gesture', `moves=${String(msg.moves.count)}`, `slowest=${String(msg.moves.maxMs)}ms`, `dropped=${String(msg.moves.dropped)}`);
         }
         // Adaptive video rate: on a congested link the stream queues ahead of input.
         const requestFps = (fps: number) => {
