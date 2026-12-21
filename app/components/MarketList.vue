@@ -40,6 +40,7 @@ onBeforeUnmount(() => {
         <a href="/?credits=1">Balance</a>
         <a href="/?mine=1">My nodes</a>
         <a href="/?usage=1">Usage</a>
+        <a href="/?builds=1">Builds</a>
         <a href="/?account=1">Account</a>
       </nav>
     </header>

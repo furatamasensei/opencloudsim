@@ -101,6 +101,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let wanted = false;
+  const buildSubscribers = new Set<(msg: Record<string, any>) => void>();
 
   // WebCodecs H.264 decoding (server sends: JSON video-config, then binary [0x01, keyFlag, ...annexB AU]).
   let canvas: HTMLCanvasElement | null = null;
@@ -443,6 +444,16 @@ export const useSimulatorStore = defineStore('simulator', () => {
     } catch {
       return;
     }
+    if (typeof msg.type === 'string' && msg.type.startsWith('build-')) {
+      for (const handler of [...buildSubscribers]) {
+        try {
+          handler(msg);
+        } catch (err) {
+          console.warn('[opencloudsim] build message handler failed:', err);
+        }
+      }
+      return;
+    }
     if (msg.type === 'state') applyState(msg as SimulatorStateMessage);
     else if (msg.type === 'frame') showFrame(msg as FramePayload);
     else if (msg.type === 'video-config') {
@@ -510,6 +521,27 @@ export const useSimulatorStore = defineStore('simulator', () => {
       outOfCredits.value = true;
       showOverlay('Balance is empty', false);
     } else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
+  }
+
+  function sendRelay(message: Record<string, unknown>): boolean {
+    if (!relayNodeId.value) return false;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  }
+
+  function sendRelayBinary(frame: Uint8Array): boolean {
+    if (!relayNodeId.value) return false;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(frame);
+    return true;
+  }
+
+  function onBuildMessage(handler: (msg: Record<string, any>) => void): () => void {
+    buildSubscribers.add(handler);
+    return () => {
+      buildSubscribers.delete(handler);
+    };
   }
 
   function connectLocal() {
@@ -769,6 +801,9 @@ export const useSimulatorStore = defineStore('simulator', () => {
     signIn,
     signUp,
     setCanvas,
+    sendRelay,
+    sendRelayBinary,
+    onBuildMessage,
     videoScreen,
     touchDown,
     touchMove,

@@ -233,5 +233,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    <BuildPanel />
   </main>
 </template>

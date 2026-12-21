@@ -1,4 +1,4 @@
-import { bindings, defineConfig, defineWorker, exports } from "cf/config";
+import { bindings, defineConfig, defineWorker, exports, triggers } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 const worker = defineWorker({
@@ -6,6 +6,7 @@ const worker = defineWorker({
 	compatibilityDate: "2026-11-27",
 	entrypoint,
 	assets: {},
+	triggers: [triggers.scheduled({ schedule: "0 0 * * *" })],
 	exports: {
 		NodeRelay: exports.durableObject({ storage: "sqlite" }),
 	},
@@ -31,6 +32,9 @@ export default defineConfig({
 			GOOGLE_CLIENT_SECRET: bindings.secret(),
 			GITHUB_CLIENT_SECRET: bindings.secret(),
 			AUTH_STATE_SECRET: bindings.secret(),
+			TOKEN_ENC_KEY: bindings.secret(),
+			GITHUB_APP_ID: bindings.secret(),
+			GITHUB_APP_PRIVATE_KEY: bindings.secret(),
 		},
 	},
 });

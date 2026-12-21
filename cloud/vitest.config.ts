@@ -1,6 +1,15 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { generateKeyPairSync } from "node:crypto";
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+
+const TEST_GITHUB_APP_PRIVATE_KEY = String(
+	generateKeyPairSync("rsa", {
+		modulusLength: 2048,
+		publicKeyEncoding: { type: "spki", format: "pem" },
+		privateKeyEncoding: { type: "pkcs8", format: "pem" },
+	}).privateKey,
+);
 
 export default defineConfig({
 	plugins: [
@@ -17,6 +26,9 @@ export default defineConfig({
 					GOOGLE_CLIENT_SECRET: "google-client-secret-test",
 					GITHUB_CLIENT_SECRET: "github-client-secret-test",
 					AUTH_STATE_SECRET: "auth-state-secret-test",
+					TOKEN_ENC_KEY: "token-encryption-key-test",
+					GITHUB_APP_ID: "123456",
+					GITHUB_APP_PRIVATE_KEY: TEST_GITHUB_APP_PRIVATE_KEY,
 				},
 			},
 		})),

@@ -610,9 +610,24 @@ describe('service management commands', () => {
     await mkdir(join(homeDir, '.local', 'bin'), { recursive: true });
     await writeFile(localBin, 'binary', 'utf8');
     launchctl.calls.length = 0;
+    const sudoCalls: string[][] = [];
 
-    const code = await runCli(['uninstall'], { ...deps, launchctl: launchctl.launchctl });
+    const code = await runCli(['uninstall'], {
+      ...deps,
+      launchctl: launchctl.launchctl,
+      exists: (path) => path === '/etc/sudoers.d/opencloudsim' || existsSync(path),
+      sudo: async (args) => {
+        sudoCalls.push(args);
+        return { code: 0, stdout: '', stderr: '' };
+      },
+      write: () => {},
+    });
     expect(code).toBe(0);
+    expect(sudoCalls).toHaveLength(1);
+    expect(sudoCalls[0]![0]).toBe('sh');
+    expect(sudoCalls[0]![1]).toBe('-c');
+    expect(sudoCalls[0]![2]).toContain('/etc/sudoers.d/opencloudsim');
+    expect(sudoCalls[0]![2]).toContain('_ocsbuild');
     expect(launchctl.calls).toEqual([
       ['bootout', 'gui/501', join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist')],
       ['bootout', 'user/501', join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist')],
