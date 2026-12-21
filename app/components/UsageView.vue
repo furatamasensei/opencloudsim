@@ -51,6 +51,7 @@ function formatTime(ms: number) {
       <h1>Usage</h1>
       <nav class="page-links" aria-label="Account">
         <a href="/">Marketplace</a>
+        <a href="/?credits=1">Balance</a>
         <a href="/?mine=1">My nodes</a>
       </nav>
     </header>

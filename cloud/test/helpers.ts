@@ -1,7 +1,19 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { sha256Hex } from "../src/auth";
 
 export const BASE = "https://opencloudsim.test";
+export const TEST_STARTING_MICRO = 10_000_000;
+
+export async function fundAccount(accountId: string, amountMicro: number): Promise<void> {
+	const id = crypto.randomUUID();
+	await env.DB.batch([
+		env.DB.prepare(
+			"INSERT INTO credit_entries (id, account_id, kind, amount_micro, created_at) VALUES (?, ?, 'adjustment', ?, ?)",
+		).bind(id, accountId, amountMicro, Date.now()),
+		env.DB.prepare("UPDATE accounts SET balance_micro = balance_micro + ? WHERE id = ?").bind(amountMicro, accountId),
+	]);
+}
 
 export interface TestAccount {
 	token: string;
@@ -135,6 +147,12 @@ export async function connectDev(cookie: string, nodeId: string): Promise<Connec
 }
 
 export async function acceptDev(cookie: string, nodeId: string): Promise<Socket> {
+	const account = await env.DB.prepare(
+		"SELECT t.account_id, a.balance_micro FROM auth_tokens t JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?",
+	)
+		.bind(await sha256Hex(cookie))
+		.first<{ account_id: string; balance_micro: number }>();
+	if (account && account.balance_micro <= 0) await fundAccount(account.account_id, TEST_STARTING_MICRO);
 	const result = await connectDev(cookie, nodeId);
 	if (!result.socket) throw new Error(`dev socket not upgraded: ${result.response.status}`);
 	await waitForNodeStatus(nodeId, "online-busy");

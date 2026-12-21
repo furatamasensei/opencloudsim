@@ -17,7 +17,7 @@ const FORWARDED_TYPES = new Set([
 const encoder = new TextEncoder();
 
 type Role = "node" | "dev";
-type EndReason = "developer_left" | "host_stopped" | "node_offline";
+type EndReason = "developer_left" | "host_stopped" | "node_offline" | "credits_exhausted";
 
 const MICRO_PER_CREDIT = 1_000_000;
 const MICROS_PER_HOUR = 3_600_000n;
@@ -125,9 +125,16 @@ export class NodeRelay extends DurableObject<Env> {
 				if (!(freeAt !== undefined && pendingAccount === accountId)) return refuse(4409, "busy");
 			}
 
+			const account = await this.env.DB.prepare("SELECT balance_micro FROM accounts WHERE id = ?")
+				.bind(accountId)
+				.first<{ balance_micro: number }>();
+			if (!account || account.balance_micro <= 0) return refuse(4402, "no credits");
+
 			const sessionId = crypto.randomUUID();
 			const startedAt = Date.now();
 			const priceMicro = row.price_micro;
+			const allowedMs = Number((BigInt(account.balance_micro) * MICROS_PER_HOUR) / BigInt(priceMicro));
+			const cutoffAt = startedAt + allowedMs;
 			await this.env.DB.prepare(
 				"INSERT INTO node_sessions (id, node_id, developer_id, started_at, price_micro_per_hour, paused_ms) VALUES (?, ?, ?, ?, ?, 0)",
 			)
@@ -138,6 +145,9 @@ export class NodeRelay extends DurableObject<Env> {
 			await this.ctx.storage.delete("pendingDevAccountId");
 			await this.ctx.storage.put("pausedMs", 0);
 			await this.ctx.storage.delete("pausedSince");
+			await this.ctx.storage.put("startedAt", startedAt);
+			await this.ctx.storage.put("allowedMs", allowedMs);
+			await this.ctx.storage.put("cutoffAt", cutoffAt);
 			await this.rescheduleAlarm();
 			server.serializeAttachment({ kind: "dev", nodeId, accountId, sessionId } satisfies Attachment);
 			sendJson(server, {
@@ -148,6 +158,7 @@ export class NodeRelay extends DurableObject<Env> {
 				pausedMs: 0,
 				paused: false,
 				now: startedAt,
+				allowedMs,
 			});
 			const node = this.liveNodeSocket();
 			if (node) sendJson(node, { type: "renter", connected: true });
@@ -291,6 +302,11 @@ export class NodeRelay extends DurableObject<Env> {
 			const pausedMs = previousPausedMs + Math.max(0, now - pausedSince);
 			await this.ctx.storage.put("pausedMs", pausedMs);
 			await this.ctx.storage.delete("pausedSince");
+			const startedAt = await this.ctx.storage.get<number>("startedAt");
+			const allowedMs = await this.ctx.storage.get<number>("allowedMs");
+			if (startedAt !== undefined && allowedMs !== undefined) {
+				await this.ctx.storage.put("cutoffAt", startedAt + pausedMs + allowedMs);
+			}
 			this.sendMeter(pausedMs, false, null);
 		}
 		await this.rescheduleAlarm();
@@ -372,6 +388,7 @@ export class NodeRelay extends DurableObject<Env> {
 			const pausedMs = await this.ctx.storage.get<number>("pausedMs");
 			const pausedSince = await this.ctx.storage.get<number>("pausedSince");
 			if (this.activeDevSocket() && pausedMs !== undefined && pausedSince === undefined) {
+				await this.ctx.storage.delete("cutoffAt");
 				await this.ctx.storage.put("pausedSince", now);
 				this.sendMeter(pausedMs, true, now);
 			}
@@ -400,7 +417,14 @@ export class NodeRelay extends DurableObject<Env> {
 	async alarm(): Promise<void> {
 		const offlineAt = await this.ctx.storage.get<number>("offlineAt");
 		const freeAt = await this.ctx.storage.get<number>("freeAt");
-		if (offlineAt !== undefined && (freeAt === undefined || offlineAt <= freeAt)) {
+		const cutoffAt = await this.ctx.storage.get<number>("cutoffAt");
+		if (
+			cutoffAt !== undefined &&
+			(offlineAt === undefined || cutoffAt < offlineAt) &&
+			(freeAt === undefined || cutoffAt <= freeAt)
+		) {
+			await this.handleCreditsDeadline(cutoffAt);
+		} else if (offlineAt !== undefined && (freeAt === undefined || offlineAt <= freeAt)) {
 			await this.handleOfflineDeadline();
 		} else if (freeAt !== undefined) {
 			await this.handleFreeDeadline();
@@ -451,6 +475,32 @@ export class NodeRelay extends DurableObject<Env> {
 		await this.env.DB.prepare("UPDATE nodes SET status = 'online-free' WHERE id = ?").bind(nodeId).run();
 	}
 
+	private async handleCreditsDeadline(cutoffAt: number): Promise<void> {
+		await this.ctx.storage.delete("cutoffAt");
+		await this.finishSession("credits_exhausted", cutoffAt);
+		const nodeId = this.ctx.id.name;
+		for (const dev of this.ctx.getWebSockets("dev")) {
+			const devAtt = getAttachment(dev);
+			if (!devAtt || devAtt.closedByRelay || !devAtt.sessionId) continue;
+			sendJson(dev, { type: "credits-exhausted" });
+			try {
+				dev.serializeAttachment({ ...devAtt, sessionId: null, closedByRelay: true } satisfies Attachment);
+			} catch {}
+			try {
+				dev.close(4402, "credits exhausted");
+			} catch {}
+		}
+		if (nodeId) {
+			const node = this.liveNodeSocket();
+			if (node) sendJson(node, { type: "renter", connected: false });
+			await this.env.DB.prepare("UPDATE nodes SET status = 'online-free' WHERE id = ? AND status != 'offline'")
+				.bind(nodeId)
+				.run();
+		}
+		await this.ctx.storage.delete("freeAt");
+		await this.ctx.storage.delete("pendingDevAccountId");
+	}
+
 	private sendMeter(pausedMs: number, paused: boolean, pausedSince: number | null): void {
 		const dev = this.activeDevSocket();
 		if (!dev) return;
@@ -462,12 +512,18 @@ export class NodeRelay extends DurableObject<Env> {
 		let pausedMs = (await this.ctx.storage.get<number>("pausedMs")) ?? 0;
 		const pausedSince = await this.ctx.storage.get<number>("pausedSince");
 		if (pausedSince !== undefined && endAt > pausedSince) pausedMs += endAt - pausedSince;
+		const allowedMs = await this.ctx.storage.get<number>("allowedMs");
 		if (nodeId) {
 			const open = await this.env.DB.prepare(
-				"SELECT id, started_at, price_micro_per_hour FROM node_sessions WHERE node_id = ? AND ended_at IS NULL",
+				"SELECT id, developer_id, started_at, price_micro_per_hour FROM node_sessions WHERE node_id = ? AND ended_at IS NULL",
 			)
 				.bind(nodeId)
-				.all<{ id: string; started_at: number; price_micro_per_hour: number | null }>();
+				.all<{
+					id: string;
+					developer_id: string;
+					started_at: number;
+					price_micro_per_hour: number | null;
+				}>();
 			for (const row of open.results) {
 				const price = row.price_micro_per_hour;
 				if (price === null) {
@@ -478,17 +534,21 @@ export class NodeRelay extends DurableObject<Env> {
 						.run();
 					continue;
 				}
-				const billableMs = Math.max(0, endAt - row.started_at - pausedMs);
+				const billableMs =
+					reason === "credits_exhausted" && allowedMs !== undefined
+						? allowedMs
+						: Math.max(0, endAt - row.started_at - pausedMs);
 				const costMicro = Number((BigInt(billableMs) * BigInt(price)) / MICROS_PER_HOUR);
 				const hostShareMicro = Number((BigInt(costMicro) * 40n) / 100n);
 				const platformShareMicro = costMicro - hostShareMicro;
-				await this.env.DB.prepare(
-					`UPDATE node_sessions
-					 SET ended_at = ?, end_reason = ?, paused_ms = ?, billable_ms = ?,
-					     cost_micro = ?, host_share_micro = ?, platform_share_micro = ?
-					 WHERE id = ? AND ended_at IS NULL`,
-				)
-					.bind(
+				const entryId = crypto.randomUUID();
+				await this.env.DB.batch([
+					this.env.DB.prepare(
+						`UPDATE node_sessions
+						 SET ended_at = ?, end_reason = ?, paused_ms = ?, billable_ms = ?,
+						     cost_micro = ?, host_share_micro = ?, platform_share_micro = ?
+						 WHERE id = ? AND ended_at IS NULL`,
+					).bind(
 						endAt,
 						reason,
 						pausedMs,
@@ -497,18 +557,31 @@ export class NodeRelay extends DurableObject<Env> {
 						hostShareMicro,
 						platformShareMicro,
 						row.id,
-					)
-					.run();
+					),
+					this.env.DB.prepare(
+						`INSERT INTO credit_entries (id, account_id, kind, amount_micro, payment_id, session_id, created_at)
+						 VALUES (?, ?, 'session', ?, NULL, ?, ?)
+						 ON CONFLICT(session_id) DO NOTHING`,
+					).bind(entryId, row.developer_id, -costMicro, row.id, Date.now()),
+					this.env.DB.prepare(
+						`UPDATE accounts SET balance_micro = balance_micro + ?
+						 WHERE id = ? AND EXISTS (SELECT 1 FROM credit_entries WHERE id = ?)`,
+					).bind(-costMicro, row.developer_id, entryId),
+				]);
 			}
 		}
 		await this.ctx.storage.delete("pausedSince");
 		await this.ctx.storage.delete("pausedMs");
+		await this.ctx.storage.delete("allowedMs");
+		await this.ctx.storage.delete("cutoffAt");
+		await this.ctx.storage.delete("startedAt");
 	}
 
 	private async rescheduleAlarm(): Promise<void> {
 		const offlineAt = await this.ctx.storage.get<number>("offlineAt");
 		const freeAt = await this.ctx.storage.get<number>("freeAt");
-		const times = [offlineAt, freeAt].filter((value): value is number => typeof value === "number");
+		const cutoffAt = await this.ctx.storage.get<number>("cutoffAt");
+		const times = [offlineAt, freeAt, cutoffAt].filter((value): value is number => typeof value === "number");
 		if (times.length === 0) {
 			await this.ctx.storage.deleteAlarm();
 			return;
