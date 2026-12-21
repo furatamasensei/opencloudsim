@@ -21,7 +21,12 @@ jobs:
           bun-version: latest
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun test
+      # cloud/ tests need the Workers runtime, so they run under vitest below.
+      - run: bun run test
+      - run: bun install --frozen-lockfile
+        working-directory: cloud
+      - run: bun run test
+        working-directory: cloud
       - run: bun run build
 
   ios-simulator:
