@@ -99,13 +99,15 @@ export class NodeRelay extends DurableObject<Env> {
 		};
 
 		if (!accountId) return refuse(4401, "unauthorized");
-		if (this.acceptingDev || this.activeDevSocket()) return refuse(4409, "busy");
+		if (this.acceptingDev) return refuse(4409, "busy");
 		this.acceptingDev = true;
 		try {
-			const row = await this.env.DB.prepare("SELECT status FROM nodes WHERE id = ?")
+			const row = await this.env.DB.prepare("SELECT status, listed FROM nodes WHERE id = ?")
 				.bind(nodeId)
-				.first<{ status: string }>();
+				.first<{ status: string; listed: number }>();
 			if (!row || row.status === "offline" || !this.liveNodeSocket()) return refuse(4404, "offline");
+			if (row.listed !== 1) return refuse(4410, "unlisted");
+			if (this.activeDevSocket()) return refuse(4409, "busy");
 			if (row.status === "online-busy") {
 				const freeAt = await this.ctx.storage.get<number>("freeAt");
 				const pendingAccount = await this.ctx.storage.get<string>("pendingDevAccountId");

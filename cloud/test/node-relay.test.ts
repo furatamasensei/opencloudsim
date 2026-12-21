@@ -7,6 +7,7 @@ import {
 	bearer,
 	connect,
 	connectDev,
+	jsonHeaders,
 	nodeRow,
 	parseMessage,
 	signup,
@@ -96,7 +97,7 @@ describe("node relay - node side", () => {
 		const list = (await mine.json()) as Array<Record<string, unknown>>;
 		expect(list.find((n) => n.id === nodeId)).toMatchObject({
 			id: nodeId,
-			status: "online-free",
+			status: "free",
 			deviceModel: "iPhone 16 Pro",
 			iosVersion: "18.2",
 			lastSeenAt: expect.any(Number),
@@ -226,6 +227,73 @@ describe("node relay - developer side", () => {
 		const result = await connectDev(developer.cookie, newId());
 		expect(result.socket).not.toBeNull();
 		expect((await withTimeout(result.socket!.closed(), 4000, "offline close")).code).toBe(4404);
+	});
+
+	test("refuses a developer on an unlisted node with 4410 before creating a session", async () => {
+		const host = await signup();
+		const developer = await signup();
+		const nodeId = newId();
+		const node = await startNode(host.token, nodeId);
+		const unlist = await api(`/api/my/nodes/${nodeId}`, {
+			method: "PATCH",
+			headers: { ...bearer(host.token), ...jsonHeaders() },
+			body: JSON.stringify({ listed: false }),
+		});
+		expect(unlist.status).toBe(200);
+
+		const result = await connectDev(developer.cookie, nodeId);
+		expect(result.socket).not.toBeNull();
+		expect(await withTimeout(result.socket!.closed(), 4000, "unlisted close")).toEqual({
+			code: 4410,
+			reason: "unlisted",
+		});
+		expect(await sessionRows(nodeId)).toHaveLength(0);
+		expect((await nodeRow(nodeId))?.status).toBe("online-free");
+		node.ws.close();
+	});
+
+	test("unlisting keeps a running session working and refuses new developers with 4410", async () => {
+		const host = await signup();
+		const developer = await signup();
+		const other = await signup();
+		const nodeId = newId();
+		const node = await startNode(host.token, nodeId);
+		const dev = await acceptDev(developer.cookie, nodeId);
+
+		const unlist = await api(`/api/my/nodes/${nodeId}`, {
+			method: "PATCH",
+			headers: { ...bearer(host.token), ...jsonHeaders() },
+			body: JSON.stringify({ listed: false }),
+		});
+		expect(unlist.status).toBe(200);
+
+		dev.ws.send(JSON.stringify({ type: "ping", t: 1 }));
+		await waitFor(
+			() => dev.messages.some((m) => parseMessage(m).type === "pong" && parseMessage(m).t === 1),
+			4000,
+			"running session ping",
+		);
+		const before = await sessionRows(nodeId);
+		expect(before).toHaveLength(1);
+		expect(before[0]!.ended_at).toBeNull();
+		expect(before[0]!.end_reason).toBeNull();
+
+		const second = await connectDev(other.cookie, nodeId);
+		expect(second.socket).not.toBeNull();
+		expect(await withTimeout(second.socket!.closed(), 4000, "unlisted close")).toEqual({
+			code: 4410,
+			reason: "unlisted",
+		});
+
+		dev.ws.send(JSON.stringify({ type: "ping", t: 2 }));
+		await waitFor(
+			() => dev.messages.some((m) => parseMessage(m).type === "pong" && parseMessage(m).t === 2),
+			4000,
+			"running session still active",
+		);
+		expect(await sessionRows(nodeId)).toHaveLength(1);
+		dev.ws.close();
+		node.ws.close();
 	});
 
 	test("validates input before forwarding, forwards binary unchanged, and answers ping with pong", async () => {
