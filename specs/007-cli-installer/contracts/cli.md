@@ -23,7 +23,8 @@ Order: macOS check → Xcode: find `/Applications/Xcode*.app` (or `xcode-select 
 → verify → extract to temp → move into `~/.opencloudsim` (keeping credentials/node id) → venv + `pip install fb-idb`
 → Xcode mirror if `$DEVELOPER_DIR/Library/PrivateFrameworks/SimulatorKit.framework` missing and
 `../SharedFrameworks/SimulatorKit.framework` exists → symlink → if not signed in: `opencloudsim login < /dev/tty` →
-`opencloudsim start` → print status. Any failure: message + non-zero exit, no partial `~/.opencloudsim` swap.
+`opencloudsim start` → print status. Retry: a `retry <n> <cmd…>` helper wraps every network step (tarball, SHA256SUMS, xcodes binary, `xcodes install`, `xcodebuild -downloadPlatform iOS`, `pip install`, the login request on network errors): 5 attempts, waits 2, 4, 8, 16, 30 s, printing `retrying (k/5) in Ns: <step>`; curl uses `--retry 5 --retry-all-errors --continue-at -`. Not retried: wrong password (asked again, 3 tries), Apple ID refused, disk space, unsupported macOS. Any final failure: message + non-zero exit, no partial `~/.opencloudsim` swap.
+Runtime: `run` keeps the existing relay reconnect backoff; a simulator that dies is rebooted (same device, never a second one); launchd restarts a crashed node after 10 s.
 
 ## Release (tag `node-v<semver>`)
 Assets: `opencloudsim-darwin-arm64.tar.gz`, `opencloudsim-darwin-x64.tar.gz` (each: `bin/opencloudsim`,
