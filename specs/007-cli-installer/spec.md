@@ -16,6 +16,7 @@
 - Q: Video path? → A: the native framebuffer helper (PR #8): headless, no Screen Recording permission.
 - Q: How many simulators? → A: exactly one per host, booted once and reused across restarts.
 - Q: Missing Xcode or iOS runtime? → A: the installer installs them, not just checks. Xcode is downloaded in the terminal with the host's Apple ID (Apple requires one), the iOS runtime and first-launch components follow automatically.
+- Q: Failures during install? → A: every step that can fail on its own (downloads, Xcode download, runtime download, package install, server reachability) retries automatically with growing waits before giving up.
 - Q: What does "done" mean? → A: after the install command and one sign-in, the node runs now and at every login, with no further steps.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -34,8 +35,9 @@ A Mac owner pastes one command into Terminal, signs in with their OpenCloudSim e
 2. **Given** the Mac restarts and the host logs in, **Then** the node comes back online by itself.
 3. **Given** a Mac without Xcode, **Then** the installer downloads and installs it (asking for the Apple ID Apple requires, and the Mac password once to accept the Xcode license), then continues.
 4. **Given** Xcode without an iOS runtime, **Then** the installer downloads the latest iOS runtime and continues.
-5. **Given** an Apple ID sign-in or download fails, **Then** the installer stops with the reason and the same command resumes where it left off.
-6. **Given** a wrong OpenCloudSim password, **Then** the host is asked again (up to 3 times) and nothing is left half-installed.
+5. **Given** a download or network step fails, **Then** the installer retries it automatically (up to 5 times, waits growing from 2 s to 30 s) and resumes partial downloads; only after the last attempt does it stop with the reason, and the same command resumes where it left off.
+6. **Given** the node loses the server or the simulator crashes after install, **Then** it reconnects and recovers by itself without the host doing anything.
+7. **Given** a wrong OpenCloudSim password, **Then** the host is asked again (up to 3 times) and nothing is left half-installed.
 
 ---
 
@@ -77,6 +79,8 @@ The host can see whether the node is running, stop and start it, sign out, updat
 - **FR-007**: The node MUST stream video headless at smooth frame rates by default (60 fps target).
 - **FR-008**: Hosts MUST be able to see status, stop, start, sign out, update and uninstall with single commands.
 - **FR-009**: Re-running the install command MUST update in place and keep sign-in and node identity.
+- **FR-011**: Every installer step that can fail transiently MUST retry automatically with backoff (5 attempts, 2 s → 30 s), resume partial downloads, and report each retry; wrong credentials and missing disk space are not retried.
+- **FR-012**: After install, server disconnects, simulator crashes and node crashes MUST recover automatically (reconnect with backoff, reboot the same simulator, service restart).
 - **FR-010**: Logs MUST be kept in one known file the host can read.
 
 ### Key Entities
