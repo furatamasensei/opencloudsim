@@ -121,7 +121,7 @@ After changing code, the developer rebuilds within the same session; unchanged d
 - **FR-006**: The build log MUST stream to the developer live; the full log stays available until the session ends.
 - **FR-007**: A successful build MUST be installed on the session's simulator and launched; the simulator is the same one used for the session (never a second one).
 - **FR-008**: Each session MUST get a fresh workspace; it and any access token MUST be deleted when the session ends.
-- **FR-009**: Builds MUST have limits: one at a time per session, maximum duration 30 minutes, upload size 500 MB, and a disk-space check.
+- **FR-009**: Builds MUST have limits: one at a time per session, maximum duration 30 minutes, upload size 100 MB (free-plan request limit), and a disk-space check.
 - **FR-010**: Build time MUST be billed as normal session time.
 
 ### Key Entities
