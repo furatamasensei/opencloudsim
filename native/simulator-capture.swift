@@ -4,6 +4,7 @@ import VideoToolbox
 import CoreMedia
 import CoreVideo
 import CoreGraphics
+import IOSurface
 
 func logErr(_ s: String) {
   try? FileHandle.standardError.write(contentsOf: Data((s + "\n").utf8))
@@ -30,9 +31,11 @@ final class FrameEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
   private let fps: Int
   private let aspect: Double
   private var frameCount = 0
+  private let fullFrame: Bool
 
-  init(width: Int, height: Int, fps: Int, bitrate: Int) {
+  init(width: Int, height: Int, fps: Int, bitrate: Int, fullFrame: Bool = false) {
     self.fps = fps
+    self.fullFrame = fullFrame
     self.aspect = Double(width) / Double(max(1, height))
     super.init()
     var s: VTCompressionSession?
@@ -97,7 +100,8 @@ final class FrameEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
 
   private func handle(_ sb: CMSampleBuffer) {
     frameCount += 1
-    if !metaSent, let image = CMSampleBufferGetImageBuffer(sb), let rect = detectScreenRect(image) {
+    // A simulator framebuffer is the device screen edge to edge; a window capture has chrome around it.
+    if !metaSent, let rect = fullFrame ? [0, 0, 1, 1] : CMSampleBufferGetImageBuffer(sb).flatMap({ detectScreenRect($0) }) {
       metaSent = true
       let meta: [String: Any] = ["screen": rect, "aspect": aspect]
       if let data = try? JSONSerialization.data(withJSONObject: meta), let line = String(data: data, encoding: .utf8) {
@@ -148,7 +152,11 @@ final class FrameEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
   func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
     guard outputType == .screen, sampleBuffer.isValid, let session = session else { return }
     guard let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-    let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+    VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer), duration: .invalid, frameProperties: nil, sourceFrameRefcon: nil, infoFlagsOut: nil)
+  }
+
+  func encode(_ image: CVPixelBuffer, at pts: CMTime) {
+    guard let session = session else { return }
     VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: pts, duration: .invalid, frameProperties: nil, sourceFrameRefcon: nil, infoFlagsOut: nil)
   }
 
@@ -182,7 +190,7 @@ func findSimulatorWindow() async -> SCWindow? {
 
 var fps = 60
 var scale = 0.5
-var bitrate = 400_000
+var bitrate = 2_000_000
 let args = CommandLine.arguments
 var i = 1
 while i < args.count {
@@ -195,11 +203,90 @@ while i < args.count {
   i += 1
 }
 
-// Without any CoreGraphics call first, creating an SCContentFilter aborts with CGS_REQUIRE_INIT.
-_ = CGMainDisplayID()
+func developerDir() -> String {
+  if let dir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !dir.isEmpty { return dir }
+  let proc = Process()
+  let pipe = Pipe()
+  proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
+  proc.arguments = ["-p"]
+  proc.standardOutput = pipe
+  try? proc.run()
+  proc.waitUntilExit()
+  let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+  return out.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+func perform(_ obj: AnyObject, _ name: String) -> AnyObject? {
+  let sel = NSSelectorFromString(name)
+  guard obj.responds(to: sel) else { return nil }
+  return obj.perform(sel)?.takeUnretainedValue()
+}
+
+/// The booted simulator's main display surface, read through CoreSimulator (as idb does): it needs no
+/// Screen Recording permission and no logged-in desktop, unlike a ScreenCaptureKit window capture.
+func findFramebuffer() -> IOSurfaceRef? {
+  guard dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW) != nil,
+        let ctxClass = NSClassFromString("SimServiceContext") as? NSObject.Type else { return nil }
+  let devDir = developerDir()
+  guard let ctx = ctxClass.perform(NSSelectorFromString("sharedServiceContextForDeveloperDir:error:"), with: devDir, with: nil)?.takeUnretainedValue(),
+        let set = ctx.perform(NSSelectorFromString("defaultDeviceSetWithError:"), with: nil)?.takeUnretainedValue(),
+        let devices = perform(set, "devices") as? [AnyObject] else { return nil }
+  let wanted = ProcessInfo.processInfo.environment["IOS_SIM_UDID"]
+  let booted = devices.filter { (perform($0, "stateString") as? String) == "Booted" }
+  let device = booted.first { wanted != nil && (perform($0, "UDID") as? NSUUID)?.uuidString == wanted } ?? booted.first
+  guard let device, let io = perform(device, "io"), let ports = perform(io, "ioPorts") as? [AnyObject] else { return nil }
+  // Several displays can exist (CarPlay, external): the largest is the phone screen.
+  let surfaces = ports.compactMap { perform($0, "descriptor") }.compactMap { perform($0, "framebufferSurface") }.map { unsafeBitCast($0, to: IOSurfaceRef.self) }
+  return surfaces.max { IOSurfaceGetWidth($0) * IOSurfaceGetHeight($0) < IOSurfaceGetWidth($1) * IOSurfaceGetHeight($1) }
+}
 
 var keepStream: SCStream?
 var keepEncoder: FrameEncoder?
+var keepTimer: DispatchSourceTimer?
+
+func startFramebufferCapture(_ surface: IOSurfaceRef) {
+  let width = max(160, Int(Double(IOSurfaceGetWidth(surface)) * scale)) & ~1
+  let height = max(160, Int(Double(IOSurfaceGetHeight(surface)) * scale)) & ~1
+  let encoder = FrameEncoder(width: width, height: height, fps: fps, bitrate: bitrate, fullFrame: true)
+  keepEncoder = encoder
+  var transfer: VTPixelTransferSession?
+  var pool: CVPixelBufferPool?
+  VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer)
+  let attrs: [String: Any] = [
+    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+    kCVPixelBufferWidthKey as String: width,
+    kCVPixelBufferHeightKey as String: height,
+    kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+  ]
+  CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool)
+  var source: Unmanaged<CVPixelBuffer>?
+  guard let transfer, let pool,
+        CVPixelBufferCreateWithIOSurface(nil, surface, nil, &source) == kCVReturnSuccess, let source = source?.takeRetainedValue() else {
+    logErr("framebuffer setup failed")
+    exit(6)
+  }
+  logErr("capturing simulator framebuffer \(IOSurfaceGetWidth(surface))x\(IOSurfaceGetHeight(surface)) -> \(width)x\(height)")
+  let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "opencloudsim.framebuffer"))
+  timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / fps), leeway: .milliseconds(1))
+  timer.setEventHandler {
+    // The surface seed does not track simulator drawing, so every tick encodes; static frames cost a few bytes.
+    var target: CVPixelBuffer?
+    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &target) == kCVReturnSuccess, let target else { return }
+    // Copy (and scale) out of the live surface so the encoder never reads a half-drawn frame.
+    guard VTPixelTransferSessionTransferImage(transfer, from: source, to: target) == noErr else { return }
+    encoder.encode(target, at: CMClockGetTime(CMClockGetHostTimeClock()))
+  }
+  timer.resume()
+  keepTimer = timer
+}
+
+if let surface = findFramebuffer() {
+  startFramebufferCapture(surface)
+  RunLoop.main.run()
+}
+
+// Without any CoreGraphics call first, creating an SCContentFilter aborts with CGS_REQUIRE_INIT.
+_ = CGMainDisplayID()
 
 Task {
   guard let window = await findSimulatorWindow() else {
