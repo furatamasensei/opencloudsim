@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { parseSimInput, SimulatorManager } from '../server/utils/simulator-manager';
+import { parseSimInput } from '../server/utils/sim-input';
+import { SimulatorManager } from '../server/utils/simulator-manager';
 import type { ExecFn, ExecResult } from '../server/utils/ios-simulator';
 
 function fakePng(width: number, height: number, salt = 0): Uint8Array {
