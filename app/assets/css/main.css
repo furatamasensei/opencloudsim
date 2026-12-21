@@ -18,9 +18,11 @@ body {
 .stage {
   position: relative;
   min-height: 100%;
-  display: grid;
-  place-items: center;
-  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 52px 24px 24px;
 }
 
 .iphone {
@@ -288,7 +290,8 @@ body {
 .credits,
 .earnings,
 .account,
-.admin {
+.admin,
+.builds {
   width: min(94vw, 760px);
   margin: 0 auto;
   padding: 32px 20px 48px;
@@ -739,4 +742,407 @@ body {
   display: inline-flex;
   align-items: center;
   text-decoration: none;
+}
+
+.build-panel {
+  width: min(360px, 100%);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e4e6eb;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 14px 40px -28px rgba(0, 0, 0, 0.35);
+  font-size: 13px;
+}
+
+.build-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.build-panel-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.build-panel-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.build-panel-links a {
+  color: #3a4250;
+  font-size: 13px;
+}
+
+.build-toggle {
+  display: none;
+}
+
+.build-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.build-tabs .btn {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.build-source {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.build-source label,
+.build-scheme-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: #3a4250;
+}
+
+.build-panel input[type="search"],
+.build-panel input[type="url"],
+.build-panel input[type="text"],
+.build-panel input[type="password"],
+.build-panel select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #cfd4dc;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #111111;
+  font: inherit;
+  font-size: 13px;
+}
+
+.build-panel input[type="file"] {
+  max-width: 100%;
+  font: inherit;
+  font-size: 12px;
+}
+
+.build-search {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.build-search label {
+  flex: 1;
+  min-width: 0;
+}
+
+.build-repo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.build-source .build-repo {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #e4e6eb;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 13px;
+  color: #111111;
+}
+
+.build-repo-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.build-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.build-link-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.build-scheme-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.build-scheme-row label {
+  flex: 1 1 120px;
+}
+
+.build-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: #eef0f3;
+  overflow: hidden;
+}
+
+.build-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #111111;
+}
+
+.build-current {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid #e4e6eb;
+  padding-top: 10px;
+}
+
+.build-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.build-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid #e4e6eb;
+  border-radius: 999px;
+  color: #5b6472;
+  font-size: 11px;
+}
+
+.build-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #eef0f3;
+  color: #3a4250;
+  font-size: 10px;
+}
+
+.build-step-done {
+  border-color: #abefc6;
+  background: #ecfdf3;
+  color: #067647;
+}
+
+.build-step-done .build-step-num {
+  background: #067647;
+  color: #ffffff;
+}
+
+.build-step-active {
+  border-color: #111111;
+  color: #111111;
+  font-weight: 600;
+}
+
+.build-step-active .build-step-num {
+  background: #111111;
+  color: #ffffff;
+}
+
+.build-step-failed {
+  border-color: #fda29b;
+  background: #fef3f2;
+  color: #b42318;
+}
+
+.build-step-failed .build-step-num {
+  background: #b42318;
+  color: #ffffff;
+}
+
+.build-current-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.build-meta {
+  color: #5b6472;
+  font-size: 12px;
+}
+
+.build-cancel-btn {
+  margin-left: auto;
+  color: #b42318;
+  border-color: #fda29b;
+}
+
+.build-message {
+  margin: 0;
+  color: #3a4250;
+  font-size: 12px;
+}
+
+.build-errors {
+  margin: 0;
+  padding: 8px 10px;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  border: 1px solid #fda29b;
+  border-radius: 10px;
+  background: #fef3f2;
+  color: #b42318;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.build-log {
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid #e4e6eb;
+  border-radius: 10px;
+  background: #0c0d10;
+  color: #d6dbe1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.build-log:focus-visible {
+  outline: 2px solid #111111;
+  outline-offset: 2px;
+}
+
+.build-log-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+
+.build-log .empty {
+  color: #9aa1ab;
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.build-status-succeeded {
+  color: #067647;
+}
+
+.build-status-failed {
+  color: #b42318;
+}
+
+.build-status-cancelled {
+  color: #b54708;
+}
+
+.build-status-building,
+.build-status-fetching,
+.build-status-listing,
+.build-status-installing,
+.build-status-launching,
+.build-status-queued {
+  color: #3a4250;
+}
+
+.build-panel input:focus-visible,
+.build-panel select:focus-visible,
+.build-panel button:focus-visible,
+.build-panel a:focus-visible,
+.build-history-item:focus-visible {
+  outline: 2px solid #111111;
+  outline-offset: 2px;
+}
+
+.builds-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.builds-section h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.build-history-list {
+  gap: 10px;
+}
+
+.build-history-item {
+  width: 100%;
+  align-items: flex-start;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.build-history-item:hover {
+  border-color: #111111;
+}
+
+.build-history-active {
+  border-color: #111111;
+  box-shadow: 0 0 0 1px #111111;
+}
+
+.build-history-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.history-log {
+  max-height: 420px;
+}
+
+@media (max-width: 900px) {
+  .stage {
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding-top: 52px;
+  }
+
+  .build-panel {
+    width: min(420px, 100%);
+    max-height: none;
+  }
+
+  .build-toggle {
+    display: inline-flex;
+  }
+
+  .build-panel-body-closed {
+    display: none;
+  }
 }

@@ -159,9 +159,116 @@ DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
 export DEVELOPER_DIR
 info "Using Xcode at $XCODE_APP"
 
+NEED_XCODE_LICENSE=0
 if ! xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
-  info "Accepting the Xcode license"
-  sudo env DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -license accept </dev/tty || fail "Could not accept the Xcode license."
+  NEED_XCODE_LICENSE=1
+fi
+
+IS_ADMIN=0
+if [ "$(id -u)" -eq 0 ]; then
+  IS_ADMIN=1
+elif id -Gn 2>/dev/null | tr ' ' '\n' | grep -qx admin; then
+  IS_ADMIN=1
+fi
+HOST_USER="$(id -un)"
+BUILD_USER="_ocsbuild"
+BUILD_SHARED_DIR="/Users/Shared/OpenCloudSim"
+BUILDS_DIR="$BUILD_SHARED_DIR/builds"
+SUDOERS_FILE="/etc/sudoers.d/opencloudsim"
+
+if [ "$IS_ADMIN" -eq 1 ]; then
+  info "Preparing the build account ($BUILD_USER) with one administrator prompt"
+  cat > "$TMP_DIR/root-setup.sh" <<'OCS_ROOT_SETUP'
+#!/bin/sh
+set -eu
+if [ -z "$OCS_ROOT_USER" ] || [ -z "$OCS_ROOT_BIN" ] || [ -z "$OCS_ROOT_DEVELOPER_DIR" ] || [ -z "$OCS_ROOT_NEED_LICENSE" ]; then
+  printf 'opencloudsim install: error: missing root setup environment\n' >&2
+  exit 1
+fi
+case "$OCS_ROOT_USER" in
+  ''|*[!A-Za-z0-9._-]*)
+    printf 'opencloudsim install: error: unsupported host user name: %s\n' "$OCS_ROOT_USER" >&2
+    exit 1
+    ;;
+esac
+BUILD_USER="_ocsbuild"
+BUILD_SHARED_DIR="/Users/Shared/OpenCloudSim"
+BUILDS_DIR="$BUILD_SHARED_DIR/builds"
+SUDOERS_FILE="/etc/sudoers.d/opencloudsim"
+
+if [ "$OCS_ROOT_NEED_LICENSE" = "1" ]; then
+  printf '==> Accepting the Xcode license\n'
+  env DEVELOPER_DIR="$OCS_ROOT_DEVELOPER_DIR" xcodebuild -license accept
+fi
+
+if ! dscl . -read "/Users/$BUILD_USER" UniqueID >/dev/null 2>&1; then
+  printf '==> Creating the hidden build account %s\n' "$BUILD_USER"
+  build_uid=""
+  candidate=200
+  while [ "$candidate" -le 400 ]; do
+    if dscl . -list /Users UniqueID | awk -v uid="$candidate" '$2 == uid { found = 1 } END { exit found ? 0 : 1 }'; then
+      candidate=$((candidate + 1))
+      continue
+    fi
+    build_uid="$candidate"
+    break
+  done
+  if [ -z "$build_uid" ]; then
+    printf 'opencloudsim install: error: no free UID in 200-400 for %s\n' "$BUILD_USER" >&2
+    exit 1
+  fi
+  if ! sysadminctl -addUser "$BUILD_USER" -roleAccount -UID "$build_uid" >/dev/null 2>&1; then
+    if ! dscl . -read "/Users/$BUILD_USER" UniqueID >/dev/null 2>&1; then
+      dscl . -create "/Users/$BUILD_USER"
+      dscl . -create "/Users/$BUILD_USER" UserShell /usr/bin/false
+      dscl . -create "/Users/$BUILD_USER" RealName "OpenCloudSim Build"
+      dscl . -create "/Users/$BUILD_USER" UniqueID "$build_uid"
+      dscl . -create "/Users/$BUILD_USER" PrimaryGroupID 20
+      dscl . -create "/Users/$BUILD_USER" NFSHomeDirectory /var/empty
+      dscl . -create "/Users/$BUILD_USER" IsHidden 1
+      dscl . -passwd "/Users/$BUILD_USER" '*'
+    fi
+  fi
+  if ! dscl . -read "/Users/$BUILD_USER" UniqueID >/dev/null 2>&1; then
+    printf 'opencloudsim install: error: could not create the build account %s\n' "$BUILD_USER" >&2
+    exit 1
+  fi
+fi
+
+if [ ! -d "$BUILD_SHARED_DIR" ]; then
+  mkdir -p "$BUILD_SHARED_DIR"
+  chown root:wheel "$BUILD_SHARED_DIR"
+  chmod 755 "$BUILD_SHARED_DIR"
+fi
+mkdir -p "$BUILDS_DIR"
+chown "$BUILD_USER:staff" "$BUILDS_DIR"
+chmod 2750 "$BUILDS_DIR"
+
+sudoers_tmp="$(mktemp /tmp/opencloudsim.sudoers.XXXXXX)"
+cleanup_sudoers() { rm -f "$sudoers_tmp"; }
+trap cleanup_sudoers EXIT
+escaped_bin="$(printf '%s' "$OCS_ROOT_BIN" | sed 's/ /\\ /g')"
+printf '%s ALL=(%s) NOPASSWD: %s build-runner *\n' "$OCS_ROOT_USER" "$BUILD_USER" "$escaped_bin" > "$sudoers_tmp"
+chmod 0440 "$sudoers_tmp"
+if ! /usr/sbin/visudo -cf "$sudoers_tmp" >/dev/null; then
+  printf 'opencloudsim install: error: generated sudoers rule is invalid\n' >&2
+  exit 1
+fi
+mkdir -p /etc/sudoers.d
+install -m 0440 -o root -g wheel "$sudoers_tmp" "$SUDOERS_FILE"
+printf '==> Build account %s ready (workspace %s)\n' "$BUILD_USER" "$BUILDS_DIR"
+OCS_ROOT_SETUP
+  chmod 700 "$TMP_DIR/root-setup.sh"
+  sudo env OCS_ROOT_USER="$HOST_USER" OCS_ROOT_BIN="$INSTALL_DIR/bin/opencloudsim" OCS_ROOT_DEVELOPER_DIR="$DEVELOPER_DIR" OCS_ROOT_NEED_LICENSE="$NEED_XCODE_LICENSE" sh "$TMP_DIR/root-setup.sh" </dev/tty || fail "Could not prepare the build account or accept the Xcode license."
+else
+  info "Builds stay off on this Mac: administrator access is required to create the $BUILD_USER build account."
+  if [ "$NEED_XCODE_LICENSE" -eq 1 ]; then
+    info "Accepting the Xcode license"
+    sudo env DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -license accept </dev/tty || fail "Could not accept the Xcode license."
+  fi
+fi
+
+if [ "$NEED_XCODE_LICENSE" -eq 1 ]; then
   info "Running Xcode first-launch setup"
   xcodebuild -runFirstLaunch </dev/tty || fail "Xcode first-launch setup failed."
 fi

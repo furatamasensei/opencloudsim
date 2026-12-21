@@ -1,6 +1,7 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { sha256Hex } from "../src/auth";
+import { encryptToken } from "../src/github";
 
 export const BASE = "https://opencloudsim.test";
 export const TEST_STARTING_MICRO = 10_000_000;
@@ -161,4 +162,51 @@ export async function acceptDev(cookie: string, nodeId: string): Promise<Socket>
 
 export function parseMessage(message: string): Record<string, unknown> {
 	return JSON.parse(message) as Record<string, unknown>;
+}
+
+export async function setGitHubIdentity(
+	accountId: string,
+	accessToken: string,
+	options: {
+		login?: string | null;
+		refreshToken?: string | null;
+		expiresAt?: number | null;
+		providerUserId?: string;
+	} = {},
+): Promise<void> {
+	const secret = env.TOKEN_ENC_KEY;
+	const accessTokenEnc = await encryptToken(accessToken, secret);
+	const refreshTokenEnc = options.refreshToken
+		? await encryptToken(options.refreshToken, secret)
+		: null;
+	const login = options.login === undefined ? "octo" : options.login;
+	const expiresAt = options.expiresAt === undefined ? Date.now() + 3_600_000 : options.expiresAt;
+	const existing = await env.DB.prepare(
+		"SELECT account_id FROM identities WHERE account_id = ? AND provider = 'github'",
+	)
+		.bind(accountId)
+		.first<{ account_id: string }>();
+	if (existing) {
+		await env.DB.prepare(
+			"UPDATE identities SET access_token_enc = ?, refresh_token_enc = ?, token_expires_at = ?, login = ? WHERE account_id = ? AND provider = 'github'",
+		)
+			.bind(accessTokenEnc, refreshTokenEnc, expiresAt, login, accountId)
+			.run();
+		return;
+	}
+	const providerUserId = options.providerUserId ?? `gh-${crypto.randomUUID()}`;
+	await env.DB.prepare(
+		"INSERT INTO identities (account_id, provider, provider_user_id, email, login, created_at, access_token_enc, refresh_token_enc, token_expires_at) VALUES (?, 'github', ?, ?, ?, ?, ?, ?, ?)",
+	)
+		.bind(
+			accountId,
+			providerUserId,
+			`${providerUserId}@example.com`,
+			login,
+			Date.now(),
+			accessTokenEnc,
+			refreshTokenEnc,
+			expiresAt,
+		)
+		.run();
 }

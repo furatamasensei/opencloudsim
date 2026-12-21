@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { SimulatorManager } from '../server/utils/simulator-manager';
+import { runBuildRunner } from './build-runner';
 import {
   loadOrCreateNodeId,
   nodeDataDir,
@@ -19,6 +20,11 @@ export const DEFAULT_SERVER = 'https://opencloudsim.pratamatama1024.workers.dev'
 export const LAUNCH_AGENT_LABEL = 'org.opencloudsim.node';
 export const EXPIRED_MESSAGE = 'sign-in expired, run opencloudsim login';
 export const LOGIN_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000, 30000];
+export const BUILD_SUDOERS_PATH = '/etc/sudoers.d/opencloudsim';
+export const BUILD_WORKSPACE_ROOT = '/Users/Shared/OpenCloudSim/builds';
+export const BUILD_ACCOUNT_RECORD = '/var/db/dslocal/nodes/Default/users/_ocsbuild.plist';
+export const UNINSTALL_BUILD_COMMAND =
+  "rm -f /etc/sudoers.d/opencloudsim; rm -rf /Users/Shared/OpenCloudSim/builds; rmdir /Users/Shared/OpenCloudSim 2>/dev/null || true; if dscl . -read /Users/_ocsbuild >/dev/null 2>&1; then sysadminctl -deleteUser _ocsbuild >/dev/null 2>&1 || dscl . -delete /Users/_ocsbuild; fi";
 
 export interface Credentials {
   server: string;
@@ -39,6 +45,7 @@ export interface LaunchctlResult {
 }
 
 export type Launchctl = (args: string[]) => Promise<LaunchctlResult>;
+export type SudoFn = (args: string[]) => Promise<LaunchctlResult>;
 /** Starts `bin args` in the background with output appended to logPath; returns its pid. */
 export type SpawnDetached = (bin: string, args: string[], logPath: string) => number;
 
@@ -79,6 +86,7 @@ export interface CliDeps {
   spawnDetached?: SpawnDetached;
   isAlive?: (pid: number) => boolean;
   kill?: (pid: number) => void;
+  sudo?: SudoFn;
   createManager?: (opts: { log: (line: string) => void }) => CliManager;
   createRelay?: (opts: RelayClientOptions) => RelayClient;
   registerSignals?: boolean;
@@ -100,6 +108,7 @@ export interface CliContext {
   spawnDetached: SpawnDetached;
   isAlive: (pid: number) => boolean;
   kill: (pid: number) => void;
+  sudo: SudoFn;
   createManager: (opts: { log: (line: string) => void }) => CliManager;
   createRelay: (opts: RelayClientOptions) => RelayClient;
   registerSignals: boolean;
@@ -389,6 +398,34 @@ export function spawnLaunchctl(args: string[]): Promise<LaunchctlResult> {
   });
 }
 
+export function spawnSudo(args: string[]): Promise<LaunchctlResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: LaunchctlResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn('sudo', args, { stdio: ['inherit', 'pipe', 'pipe'], windowsHide: true });
+    } catch (error) {
+      finish({ code: -1, stdout: '', stderr: errorMessage(error) });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      stdout += chunk.toString();
+    });
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += chunk.toString();
+    });
+    child.on('error', (error) => finish({ code: -1, stdout, stderr: error.message }));
+    child.on('close', (code) => finish({ code: code ?? -1, stdout, stderr }));
+  });
+}
+
 async function defaultPrompt(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -464,6 +501,7 @@ export function resolveContext(deps: CliDeps = {}): CliContext {
     spawnDetached: deps.spawnDetached ?? defaultSpawnDetached,
     isAlive: deps.isAlive ?? defaultIsAlive,
     kill: deps.kill ?? ((pid) => { process.kill(pid, 'SIGTERM'); }),
+    sudo: deps.sudo ?? spawnSudo,
     createManager: deps.createManager ?? ((opts) => new SimulatorManager({ log: opts.log })),
     createRelay: deps.createRelay ?? ((opts) => new RelayClient(opts)),
     registerSignals: deps.registerSignals ?? true,
@@ -630,6 +668,20 @@ async function uninstallCommand(ctx: CliContext): Promise<number> {
   await rm(paths.localBinPath, { force: true });
   await rm(paths.dataDir, { recursive: true, force: true });
   await rm(paths.logDir, { recursive: true, force: true });
+  const hasBuildSetup =
+    ctx.exists(BUILD_SUDOERS_PATH) ||
+    ctx.exists(BUILD_WORKSPACE_ROOT) ||
+    ctx.exists(BUILD_ACCOUNT_RECORD);
+  if (hasBuildSetup) {
+    let result: LaunchctlResult;
+    try {
+      result = await ctx.sudo(['sh', '-c', UNINSTALL_BUILD_COMMAND]);
+    } catch (error) {
+      result = { code: -1, stdout: '', stderr: errorMessage(error) };
+    }
+    if (result.code === 0) ctx.write('removed build account and sudo rule\n');
+    else ctx.write('warning: could not remove the build account (sudo failed)\n');
+  }
   ctx.write('uninstalled\n');
   return 0;
 }
@@ -722,6 +774,7 @@ async function runCommand(flags: Record<string, string | boolean>, ctx: CliConte
     manager,
     emit,
     onAuthRejected: expire,
+    binPath: join(ctx.binDir, 'opencloudsim'),
   };
   try {
     client = ctx.createRelay(options);
@@ -777,6 +830,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await statusCommand(ctx);
       case 'uninstall':
         return await uninstallCommand(ctx);
+      case 'build-runner':
+        return await runBuildRunner(parsed.positional[1] ?? '');
       default:
         ctx.write(`unknown command: ${parsed.command}\n${HELP}\n`);
         return 1;

@@ -7,6 +7,15 @@ import {
 	handleSignup,
 	json,
 } from "./auth";
+import {
+	cleanupExpiredBuilds,
+	handleBuildDetail,
+	handleBuildLog,
+	handleBuildsList,
+	handleGitHubBranches,
+	handleGitHubRepos,
+	handleGitHubStatus,
+} from "./builds";
 import { handleCredits, handleCreditsCheckout, handleDodoWebhook } from "./credits";
 import {
 	handleAdminPayoutDecision,
@@ -63,6 +72,22 @@ export default {
 			}
 		}
 		if (pathname === "/api/me" && method === "GET") return handleMe(request, env);
+		if (pathname === "/api/github/status" && method === "GET") return handleGitHubStatus(request, env);
+		if (pathname === "/api/github/repos" && method === "GET") return handleGitHubRepos(request, env);
+		if (pathname === "/api/github/branches" && method === "GET") {
+			return handleGitHubBranches(request, env);
+		}
+		if (pathname === "/api/builds" && method === "GET") return handleBuildsList(request, env);
+		if (pathname.startsWith("/api/builds/") && method === "GET") {
+			const rest = pathname.slice("/api/builds/".length);
+			if (rest.endsWith("/log")) {
+				const buildId = decodePathPart(rest.slice(0, -"/log".length));
+				if (buildId && !buildId.includes("/")) return handleBuildLog(request, env, buildId);
+			} else {
+				const buildId = decodePathPart(rest);
+				if (buildId && !buildId.includes("/")) return handleBuildDetail(request, env, buildId);
+			}
+		}
 
 		if (pathname === "/api/market/nodes" && method === "GET") return handleMarketNodes(request, env);
 		if (pathname === "/api/my/nodes" && method === "GET") return handleMyNodes(request, env);
@@ -113,6 +138,17 @@ export default {
 
 		if (pathname.startsWith("/api/")) return json({ error: "not found" }, 404);
 		return json({ error: "not found" }, 404);
+	},
+	async scheduled(
+		controller: ScheduledController,
+		env: Env,
+		_ctx: ExecutionContext,
+	): Promise<void> {
+		const now =
+			typeof controller.scheduledTime === "number" && controller.scheduledTime > 0
+				? controller.scheduledTime
+				: Date.now();
+		await cleanupExpiredBuilds(env.DB, now);
 	},
 } satisfies ExportedHandler<Env>;
 
