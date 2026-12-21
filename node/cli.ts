@@ -518,9 +518,13 @@ async function startCommand(ctx: CliContext): Promise<number> {
   await mkdir(paths.logDir, { recursive: true });
   const plist = renderLaunchAgentPlist({ binPath: join(ctx.binDir, 'opencloudsim'), logPath: paths.logPath });
   await writeFile(paths.launchAgentPath, plist, 'utf8');
-  const domain = `gui/${ctx.uid}`;
-  await ctx.launchctl(['bootout', domain, paths.launchAgentPath]);
-  const result = await ctx.launchctl(['bootstrap', domain, paths.launchAgentPath]);
+  // gui/<uid> exists only with a desktop login; a headless account (SSH, server Mac) uses user/<uid>.
+  let result = { code: 1, stdout: '', stderr: '' };
+  for (const domain of [`gui/${ctx.uid}`, `user/${ctx.uid}`]) {
+    await ctx.launchctl(['bootout', domain, paths.launchAgentPath]);
+    result = await ctx.launchctl(['bootstrap', domain, paths.launchAgentPath]);
+    if (result.code === 0) break;
+  }
   if (result.code !== 0) {
     ctx.write(`could not start service: ${result.stderr.trim() || `launchctl exited ${result.code}`}\n`);
     return 1;
@@ -532,6 +536,7 @@ async function startCommand(ctx: CliContext): Promise<number> {
 async function stopCommand(ctx: CliContext): Promise<number> {
   const paths = cliPaths(ctx.homeDir, ctx.binDir, ctx.env);
   await ctx.launchctl(['bootout', `gui/${ctx.uid}`, paths.launchAgentPath]);
+  await ctx.launchctl(['bootout', `user/${ctx.uid}`, paths.launchAgentPath]);
   await rm(paths.launchAgentPath, { force: true });
   return 0;
 }
