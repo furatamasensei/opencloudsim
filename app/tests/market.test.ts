@@ -140,13 +140,17 @@ describe('marketplace list', () => {
     expect(store.nodesLoading).toBe(false);
   });
 
-  test('formats prices as credits per hour', () => {
-    expect(formatPrice(0.5)).toBe('0.50 credits/hr');
-    expect(formatPrice(1.25)).toBe('1.25 credits/hr');
+  test('formats prices as dollars per hour', () => {
+    expect(formatPrice(0.5)).toBe('$0.50/hr');
+    expect(formatPrice(1.25)).toBe('$1.25/hr');
   });
 
   test('formats credits and billable clock times', () => {
-    expect(formatCredits(0.1047)).toBe('0.1047 credits');
+    expect(formatCredits(0.1047)).toBe('$0.10');
+    expect(formatCredits(10)).toBe('$10.00');
+    expect(formatCredits(0.000912)).toBe('$0.000912');
+    expect(formatCredits(0)).toBe('$0.00');
+    expect(formatCredits(-0.5)).toBe('-$0.50');
     expect(formatClock(0)).toBe('00:00:00');
     expect(formatClock(754_000)).toBe('00:12:34');
     expect(formatClock(3_661_000)).toBe('01:01:01');

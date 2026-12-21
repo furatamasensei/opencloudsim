@@ -265,7 +265,7 @@ describe('relay socket states', () => {
     ws.serverClose(4402);
     expect(store.overlayVisible).toBe(true);
     expect(store.spinning).toBe(false);
-    expect(store.overlayText).toBe('Out of credits');
+    expect(store.overlayText).toBe('Balance is empty');
     expect(store.outOfCredits).toBe(true);
     expect(timers).toHaveLength(0);
   });
@@ -477,14 +477,14 @@ describe('session meter', () => {
     ws.message(JSON.stringify({ type: 'credits-exhausted' }));
     expect(store.overlayVisible).toBe(true);
     expect(store.spinning).toBe(false);
-    expect(store.overlayText).toBe('Out of credits');
+    expect(store.overlayText).toBe('Balance is empty');
     expect(store.outOfCredits).toBe(true);
     expect(clearedIntervals).toContain(2);
     expect(timers).toHaveLength(0);
 
     now += 60_000;
     ws.serverClose(4402);
-    expect(store.overlayText).toBe('Out of credits');
+    expect(store.overlayText).toBe('Balance is empty');
     expect(store.meterBillableMs).toBe(5_000);
     expect(store.meterTimeLeftMs).toBe(7_195_000);
     expect(timers).toHaveLength(0);

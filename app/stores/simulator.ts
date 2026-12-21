@@ -507,7 +507,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
       state.value = 'error';
       stopVideo();
       outOfCredits.value = true;
-      showOverlay('Out of credits', false);
+      showOverlay('Balance is empty', false);
     } else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
   }
 
@@ -569,7 +569,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
         wanted = false;
         state.value = 'error';
         outOfCredits.value = true;
-        showOverlay('Out of credits', false);
+        showOverlay('Balance is empty', false);
       } else if (event.code === 4409) {
         wanted = false;
         state.value = 'error';

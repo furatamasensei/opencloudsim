@@ -257,8 +257,8 @@ describe('credits store', () => {
   });
 
   test('formats signed credit amounts', () => {
-    expect(formatCreditDelta(10)).toBe('+10.0000 credits');
-    expect(formatCreditDelta(-0.0013)).toBe('-0.0013 credits');
-    expect(formatCreditDelta(0)).toBe('0.0000 credits');
+    expect(formatCreditDelta(10)).toBe('+$10.00');
+    expect(formatCreditDelta(-0.0013)).toBe('-$0.0013');
+    expect(formatCreditDelta(0)).toBe('$0.00');
   });
 });

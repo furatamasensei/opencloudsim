@@ -37,7 +37,7 @@ onBeforeUnmount(() => {
         </a>
       </div>
       <nav class="page-links" aria-label="Account">
-        <a href="/?credits=1">Credits</a>
+        <a href="/?credits=1">Balance</a>
         <a href="/?mine=1">My nodes</a>
         <a href="/?usage=1">Usage</a>
       </nav>
