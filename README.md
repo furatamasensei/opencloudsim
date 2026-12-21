@@ -129,6 +129,10 @@ HTTP: `POST /api/auth/signup|login|logout`, `GET /api/me`, `GET /api/market/node
 `GET|PATCH /api/my/nodes[/:id]`, `GET /api/my/nodes/:id/sessions`, `GET /api/my/sessions`, `GET /api/my/usage`,
 `GET /api/nodes/:id`. Metering: billable ms = connected time minus node outages, price snapshotted at session start,
 cost and the 40% host share stored in micro-credits per session (`/?usage=1` shows totals).
+Credits: prepaid ledger (`credit_entries`, balance = sum of entries), top-up packs 10/25/50/100 through Dodo Payments
+(test mode, brand iOSRent). `GET /api/credits`, `POST /api/credits/checkout`, `POST /api/webhooks/dodo` (signed,
+credited once). A balance of 0 is refused (4402); a session ends when the balance runs out (`credits_exhausted`).
+Deploy with the Dodo secrets: `cf deploy --secrets-file <json with DODO_PAYMENTS_API_KEY, DODO_PAYMENTS_WEBHOOK_KEY>`.
 Web views: `/` marketplace, `/?mine=1` host's nodes, `/?node=<id>` session. Prices: `device_prices` (micro-credits/hour, `*` = default).
 Sockets: `/relay/node?nodeId=<id>` (Bearer host token) and `/relay/dev/<nodeId>` (`ocs_session` cookie).
 Protocol details: `specs/002-node-relay/contracts/`.

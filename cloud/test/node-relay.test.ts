@@ -7,6 +7,7 @@ import {
 	bearer,
 	connect,
 	connectDev,
+	fundAccount,
 	jsonHeaders,
 	nodeRow,
 	parseMessage,
@@ -182,6 +183,7 @@ describe("node relay - developer side", () => {
 		expect((await withTimeout(badCookie.socket!.closed(), 4000, "bad cookie close")).code).toBe(4401);
 
 		const developer = await signup();
+		await fundAccount(developer.account.id, 10_000_000);
 		const accepted = await connectDev(developer.cookie, nodeId);
 		expect(accepted.socket).not.toBeNull();
 		expect((await nodeRow(nodeId))?.status).toBe("online-busy");

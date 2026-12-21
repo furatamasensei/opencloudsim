@@ -17,6 +17,14 @@ export default defineConfig({
 		env: {
 			DB: bindings.d1({ name: "opencloudsim" }),
 			NODE_RELAY: bindings.durableObject({ worker, exportName: "NodeRelay" }),
+			DODO_PAYMENTS_ENVIRONMENT: bindings.text("test_mode"),
+			DODO_PRODUCT_PACK_10: bindings.text("pdt_0NuZD8yg1ikmrBEmxc9E9"),
+			DODO_PRODUCT_PACK_25: bindings.text("pdt_0NuZD90oC4kvHK6qGMq6w"),
+			DODO_PRODUCT_PACK_50: bindings.text("pdt_0NuZD94exC4KpF2y1q2WE"),
+			DODO_PRODUCT_PACK_100: bindings.text("pdt_0NuZD98dyxNpB8aJHqd2G"),
+			PUBLIC_BASE_URL: bindings.text("https://opencloudsim.pratamatama1024.workers.dev"),
+			DODO_PAYMENTS_API_KEY: bindings.secret(),
+			DODO_PAYMENTS_WEBHOOK_KEY: bindings.secret(),
 		},
 	},
 });

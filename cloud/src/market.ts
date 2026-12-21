@@ -175,7 +175,7 @@ function decodeNodeId(raw: string): string | null {
 	return decoded;
 }
 
-function parsePaging(url: URL): { limit: number; before: number | null } | { error: string } {
+export function parsePaging(url: URL): { limit: number; before: number | null } | { error: string } {
 	let limit = 20;
 	const limitParam = url.searchParams.get("limit");
 	if (limitParam !== null) {

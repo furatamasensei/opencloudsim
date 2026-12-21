@@ -7,6 +7,7 @@ import {
 	handleSignup,
 	json,
 } from "./auth";
+import { handleCredits, handleCreditsCheckout, handleDodoWebhook } from "./credits";
 import {
 	handleMarketNodes,
 	handleMyNodes,
@@ -33,6 +34,9 @@ export default {
 		if (pathname === "/api/my/nodes" && method === "GET") return handleMyNodes(request, env);
 		if (pathname === "/api/my/sessions" && method === "GET") return handleMySessions(request, env);
 		if (pathname === "/api/my/usage" && method === "GET") return handleMyUsage(request, env);
+		if (pathname === "/api/credits" && method === "GET") return handleCredits(request, env);
+		if (pathname === "/api/credits/checkout" && method === "POST") return handleCreditsCheckout(request, env);
+		if (pathname === "/api/webhooks/dodo" && method === "POST") return handleDodoWebhook(request, env);
 		if (pathname.startsWith("/api/my/nodes/")) {
 			const rest = pathname.slice("/api/my/nodes/".length);
 			const isSessions = rest.endsWith("/sessions");
