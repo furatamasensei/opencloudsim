@@ -477,6 +477,10 @@ export const useSimulatorStore = defineStore('simulator', () => {
         wanted = false;
         state.value = 'error';
         showOverlay('This node is offline.', false);
+      } else if (event.code === 4410) {
+        wanted = false;
+        state.value = 'error';
+        showOverlay('This node is not available.', false);
       } else if (event.code === 4401) {
         wanted = false;
         account.value = null;
@@ -640,6 +644,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
     account,
     connect,
     disconnect,
+    checkAuth,
     signIn,
     signUp,
     setCanvas,
