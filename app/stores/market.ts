@@ -37,8 +37,9 @@ export interface NodeSession {
   hostShareCredits: number | null;
 }
 
+// 1 credit = 1 USD: every amount is shown as dollars.
 export function formatPrice(pricePerHour: number): string {
-  return `${pricePerHour.toFixed(2)} credits/hr`;
+  return `${formatCredits(pricePerHour)}/hr`;
 }
 
 export function formatDuration(ms: number): string {
@@ -52,7 +53,11 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatCredits(credits: number): string {
-  return `${credits.toFixed(4)} credits`;
+  const sign = credits < 0 ? '-' : '';
+  const abs = Math.abs(credits);
+  // Cents for normal amounts; sub-cent session charges keep up to 6 decimals so they never show as $0.00.
+  const text = abs === 0 || abs >= 0.01 ? abs.toFixed(2) : abs.toFixed(6).replace(/0+$/, '');
+  return `${sign}$${text}`;
 }
 
 export function formatClock(ms: number): string {

@@ -57,7 +57,7 @@ function formatTime(ms: number) {
   <RelaySignIn v-else-if="authRequired || !account" hint="Sign in to see your credits." />
   <main v-else class="credits">
     <header class="page-head">
-      <h1>Credits</h1>
+      <h1>Balance</h1>
       <nav class="page-links" aria-label="Account">
         <a href="/">Marketplace</a>
         <a href="/?mine=1">My nodes</a>
@@ -68,7 +68,7 @@ function formatTime(ms: number) {
     <section class="usage-section" aria-labelledby="balance-heading">
       <h2 id="balance-heading">Balance</h2>
       <p v-if="error" class="error-text" role="alert">{{ error }}</p>
-      <p v-if="loading && balance === null" class="empty">Loading credits…</p>
+      <p v-if="loading && balance === null" class="empty">Loading balance…</p>
       <p v-else-if="balance !== null" class="credit-balance">{{ formatCredits(balance) }}</p>
       <p v-if="processing" class="payment-status" role="status">Payment processing…</p>
     </section>
@@ -87,7 +87,7 @@ function formatTime(ms: number) {
           :aria-label="`Buy ${pack.credits} credits`"
           @click="creditsStore.checkout(pack.id)"
         >
-          {{ checkoutBusy === pack.id ? 'Starting…' : `${pack.credits} credits` }}
+          {{ checkoutBusy === pack.id ? 'Starting…' : `Add $${pack.credits}` }}
         </button>
       </div>
     </section>
@@ -96,7 +96,7 @@ function formatTime(ms: number) {
       <h2 id="history-heading">History</h2>
       <p v-if="historyError" class="error-text" role="alert">{{ historyError }}</p>
       <p v-if="loading && entries.length === 0" class="empty">Loading history…</p>
-      <p v-else-if="entries.length === 0 && !error" class="empty">No credit activity yet.</p>
+      <p v-else-if="entries.length === 0 && !error" class="empty">No transactions yet.</p>
       <ul v-if="entries.length > 0" class="session-list">
         <li v-for="entry in entries" :key="entry.id" class="node-card usage-session">
           <span><strong>Kind</strong> {{ entry.kind }}</span>
