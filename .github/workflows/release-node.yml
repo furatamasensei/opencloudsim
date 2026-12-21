@@ -21,7 +21,7 @@ concurrency:
 jobs:
   release:
     name: Build and publish macOS node
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
