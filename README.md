@@ -110,6 +110,18 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 - `idb` coordinate units (pixels passed from screenshot dimensions) are unverified on a real Mac.
 - No auth, multi-device pool, or video transport (screenshot polling at 150 ms; each idb input spawns the Python CLI).
 
+## Node GUI (Flutter, mocked)
+
+`gui/` is a Flutter desktop app for running a node from a window: an 800x800 window with a Start/Stop button and a
+log panel. Node output is mocked for now (one sample line per second); wiring it to the real node and packaging it into
+the dmg come next.
+
+```bash
+cd gui
+flutter test
+flutter run -d windows   # or -d macos
+```
+
 ## Headless CLI node (local Mac)
 
 Run the simulator as a headless node that prints logs to the terminal and exposes the
