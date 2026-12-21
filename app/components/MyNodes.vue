@@ -90,6 +90,7 @@ function showHistory(nodeId: string) {
         <a href="/?credits=1">Balance</a>
         <a href="/?usage=1">Usage</a>
         <a href="/?earnings=1">Earnings</a>
+        <a href="/?account=1">Account</a>
         <a v-if="admin" href="/?admin=1">Admin</a>
       </nav>
     </header>
