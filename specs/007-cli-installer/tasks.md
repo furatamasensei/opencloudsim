@@ -12,4 +12,4 @@
 - [x] T007 README host quickstart = the one command; document commands
 
 ## Phase 3: Parent
-- [ ] T008 Run tests/typecheck; build a tarball on the Mac Studio, install with `OCS_TARBALL`, verify online + smooth stream + restart via launchctl + uninstall; deploy Worker (serves /install.sh)
+- [x] T008 Run tests/typecheck; build a tarball on the Mac Studio, install with `OCS_TARBALL`, verify online + smooth stream + restart via launchctl + uninstall; deploy Worker (serves /install.sh)
