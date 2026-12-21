@@ -403,6 +403,13 @@ export class NodeRelay extends DurableObject<Env> {
 		const node = this.liveNodeSocket();
 		if (!node) return;
 		sendJson(node, { type: "renter", connected: false });
+		// Stop in the client frees the node now; a dropped connection keeps the reconnect grace.
+		if (code === 1000 && reason === "stop") {
+			await this.env.DB.prepare("UPDATE nodes SET status = 'online-free' WHERE id = ? AND status = 'online-busy'")
+				.bind(this.ctx.id.name ?? "")
+				.run();
+			return;
+		}
 		await this.ctx.storage.put("freeAt", now + FREE_DELAY_MS);
 		await this.ctx.storage.put("pendingDevAccountId", att.accountId ?? "");
 		await this.rescheduleAlarm();

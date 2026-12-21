@@ -121,8 +121,24 @@ body {
   pointer-events: none;
 }
 
-.meter-row .balance-chip {
+.meter-row .balance-chip,
+.meter-row .stop-button {
   pointer-events: auto;
+}
+
+.stop-button {
+  padding: 5px 12px;
+  border: 1px solid #f04438;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #d92d20;
+  font: inherit;
+  cursor: pointer;
+}
+
+.stop-button:hover,
+.stop-button:focus-visible {
+  background: #fef3f2;
 }
 
 .meter-badge {
