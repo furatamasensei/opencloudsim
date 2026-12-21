@@ -117,8 +117,8 @@ export class SimulatorManager {
   private videoFps: number | null = null;
   private videoStopReason = '';
   private videoBuckets: number[] = [];
-  /** Per-gesture drag stats: moves queue in the sequential idb worker, so this shows server-side backlog. */
-  private moves = { pending: 0, maxPending: 0, count: 0, maxMs: 0 };
+  /** Drag coalescing: one move in flight, only the newest waiting; stats are per gesture. */
+  private moves = { inFlight: false, next: null as SimInput | null, sent: 0, dropped: 0, maxMs: 0 };
   private readonly subscribers = new Set<SimulatorSubscriber>();
   private readonly opts: ManagerOptions;
   private readonly frameIntervalMs: number;
@@ -349,35 +349,65 @@ export class SimulatorManager {
     const sim = this.sim;
     const moves = this.moves;
     if (quiet) {
-      moves.pending++;
-      moves.maxPending = Math.max(moves.maxPending, moves.pending);
+      this.sendMove(sim, event);
+      return;
+    }
+    // Press/release carry their own point: a move still waiting would land after them, stale.
+    if (moves.next) {
+      moves.next = null;
+      moves.dropped++;
     }
     void sim
       .input(event)
       .then(() => {
         const ms = Date.now() - receivedAt;
-        if (quiet) {
-          moves.pending--;
-          moves.count++;
-          moves.maxMs = Math.max(moves.maxMs, ms);
-          return;
-        }
-        let gesture: { count: number; maxMs: number; maxQueued: number } | undefined;
-        if (kind === 'touch:up' && moves.count > 0) {
-          gesture = { count: moves.count, maxMs: moves.maxMs, maxQueued: moves.maxPending };
-          this.log(`gesture moves ${gesture.count}, slowest ${gesture.maxMs}ms, max queued ${gesture.maxQueued}`);
-          this.moves = { pending: moves.pending, maxPending: moves.pending, count: 0, maxMs: 0 };
+        let gesture: { count: number; dropped: number; maxMs: number } | undefined;
+        if (kind === 'touch:up' && moves.sent + moves.dropped > 0) {
+          gesture = { count: moves.sent, dropped: moves.dropped, maxMs: moves.maxMs };
+          this.log(`gesture moves ${gesture.count}, dropped ${gesture.dropped}, slowest ${gesture.maxMs}ms`);
+          moves.sent = 0;
+          moves.dropped = 0;
+          moves.maxMs = 0;
         }
         this.log(`input done ${kind} in ${ms}ms`);
         this.broadcast({ type: 'input-ack', ok: true, kind, ms, cid, moves: gesture });
       })
       .catch((error) => {
-        if (quiet) moves.pending--;
         const ms = Date.now() - receivedAt;
         const message = errorMessage(error);
         this.log(`input failed ${kind} in ${ms}ms: ${message}`);
         this.broadcast({ type: 'notice', level: 'error', message });
         this.broadcast({ type: 'input-ack', ok: false, kind, ms, error: message, cid });
+      });
+  }
+
+  /**
+   * The idb worker runs commands one at a time, so 50 Hz drag samples used to pile up for seconds.
+   * Keep one move in flight and only the newest waiting: the finger position is all that matters.
+   */
+  private sendMove(sim: IosSimulator, event: SimInput): void {
+    const moves = this.moves;
+    if (moves.inFlight) {
+      if (moves.next) moves.dropped++;
+      moves.next = event;
+      return;
+    }
+    moves.inFlight = true;
+    const startedAt = Date.now();
+    void sim
+      .input(event)
+      .catch((error) => {
+        const message = errorMessage(error);
+        this.log(`input failed touch:move: ${message}`);
+        this.broadcast({ type: 'notice', level: 'error', message });
+      })
+      .finally(() => {
+        moves.maxMs = Math.max(moves.maxMs, Date.now() - startedAt);
+        moves.sent++;
+        moves.inFlight = false;
+        const next = moves.next;
+        moves.next = null;
+        if (next && this.sim === sim) this.sendMove(sim, next);
       });
   }
 
