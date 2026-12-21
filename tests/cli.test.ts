@@ -464,7 +464,7 @@ describe('service management commands', () => {
   test('start exits 1 when launchctl bootstrap fails', async () => {
     const { homeDir, env } = await makeContext();
     await writeCredentials({ server: DEFAULT_SERVER, email: 'host@example.com', token: 'tok' }, env);
-    const launchctl = recordingLaunchctl([1, 1]);
+    const launchctl = recordingLaunchctl([1, 1, 1, 1]);
     let output = '';
     const code = await runCli(['start'], {
       homeDir,
@@ -480,6 +480,21 @@ describe('service management commands', () => {
     expect(output).toContain('could not start service');
   });
 
+  test('start falls back to the user domain when there is no desktop login', async () => {
+    const { homeDir, env, deps } = await makeContext();
+    await writeCredentials({ server: DEFAULT_SERVER, email: 'host@example.com', token: 'tok' }, env);
+    const launchctl = recordingLaunchctl([0, 125, 0, 0]);
+    const code = await runCli(['start'], { ...deps, launchctl: launchctl.launchctl, write: () => {} });
+    const plistPath = join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist');
+    expect(code).toBe(0);
+    expect(launchctl.calls).toEqual([
+      ['bootout', 'gui/501', plistPath],
+      ['bootstrap', 'gui/501', plistPath],
+      ['bootout', 'user/501', plistPath],
+      ['bootstrap', 'user/501', plistPath],
+    ]);
+  });
+
   test('stop boots out the LaunchAgent and removes the plist', async () => {
     const { homeDir, env, deps } = await makeContext();
     await writeCredentials({ server: DEFAULT_SERVER, email: 'host@example.com', token: 'tok' }, env);
@@ -488,7 +503,7 @@ describe('service management commands', () => {
     launchctl.calls.length = 0;
     const plistPath = join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist');
     expect(await runCli(['stop'], { ...deps, launchctl: launchctl.launchctl })).toBe(0);
-    expect(launchctl.calls).toEqual([['bootout', 'gui/501', plistPath]]);
+    expect(launchctl.calls).toEqual([['bootout', 'gui/501', plistPath], ['bootout', 'user/501', plistPath]]);
     expect(existsSync(plistPath)).toBe(false);
   });
 
@@ -502,6 +517,7 @@ describe('service management commands', () => {
     expect(code).toBe(0);
     expect(launchctl.calls).toEqual([
       ['bootout', 'gui/501', join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist')],
+      ['bootout', 'user/501', join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist')],
     ]);
     expect(await readCredentials(env)).toBeNull();
     expect(existsSync(join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist'))).toBe(false);
@@ -564,6 +580,7 @@ describe('service management commands', () => {
     expect(code).toBe(0);
     expect(launchctl.calls).toEqual([
       ['bootout', 'gui/501', join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist')],
+      ['bootout', 'user/501', join(homeDir, 'Library', 'LaunchAgents', 'org.opencloudsim.node.plist')],
     ]);
     expect(existsSync(join(homeDir, '.opencloudsim'))).toBe(false);
     expect(existsSync(localBin)).toBe(false);
