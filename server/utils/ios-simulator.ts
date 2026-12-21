@@ -37,6 +37,7 @@ export interface ExecResult {
 export type ExecFn = (cmd: string[], timeoutMs?: number) => Promise<ExecResult>;
 
 export type SimInput =
+  | { type: 'button'; button: 'home' }
   | { type: 'touch'; action: 'tap'; x: number; y: number }
   | { type: 'touch'; action: 'down'; x: number; y: number }
   | { type: 'touch'; action: 'move'; x: number; y: number }
@@ -444,6 +445,24 @@ export class IosSimulator {
       );
     }
     const withUdid = (args: string[]) => [idb, ...args, '--udid', this.device.udid];
+
+    // idb touches carry no screen-edge flag, so iOS never sees a bottom-edge swipe as the home gesture.
+    if (event.type === 'button') {
+      const worker = await this.ensureWorker().catch(() => null);
+      if (worker) {
+        try {
+          await worker.send({ cmd: 'button', button: 'HOME' });
+          return;
+        } catch (error) {
+          this.workerError = errorMessage(error);
+          console.warn(`[opencloudsim] idb worker command failed: ${this.workerError}`);
+          this.resetWorker();
+        }
+      }
+      const res = await this.run(withUdid(['ui', 'button', 'HOME']), 15_000);
+      if (res.code !== 0) throw new Error(tail(res.stderr || decode(res.stdout)) || 'idb button failed');
+      return;
+    }
 
     // Fast path: persistent Python worker (one long-lived gRPC connection to idb_companion).
     if (event.type === 'text') {

@@ -239,3 +239,21 @@ describe('IosSimulator with a stubbed simctl command runner', () => {
     expect(tap).toEqual(['/fake/idb', 'ui', 'tap', '197', '426', '--udid', 'SIM-JPG']);
   });
 });
+
+describe('resolveIdbPython', () => {
+  test('reads plain, env and pip sh-trampoline shebangs', async () => {
+    const { resolveIdbPython } = await import('../server/utils/idb-worker');
+    const dir = join(tmpdir(), `ocs-idb-${Date.now()}`);
+    mkdirSync(dir, { recursive: true });
+    const write = async (name: string, body: string) => {
+      const file = join(dir, name);
+      await Bun.write(file, body);
+      return file;
+    };
+    expect(await resolveIdbPython(await write('plain', '#!/opt/venv/bin/python3\nimport idb\n'))).toBe('/opt/venv/bin/python3');
+    expect(await resolveIdbPython(await write('env', '#!/usr/bin/env python3\n'))).toBe('python3');
+    const trampoline = `#!/bin/sh\n'''exec' "/Volumes/IT DATA SSD/Xcode.app/usr/bin/python3" "$0" "$@"\n' '''\n`;
+    expect(await resolveIdbPython(await write('spaces', trampoline))).toBe('/Volumes/IT DATA SSD/Xcode.app/usr/bin/python3');
+    expect(await resolveIdbPython(join(dir, 'missing'))).toBeNull();
+  });
+});
