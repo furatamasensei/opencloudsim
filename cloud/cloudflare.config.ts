@@ -25,6 +25,7 @@ export default defineConfig({
 			PUBLIC_BASE_URL: bindings.text("https://opencloudsim.pratamatama1024.workers.dev"),
 			DODO_PAYMENTS_API_KEY: bindings.secret(),
 			DODO_PAYMENTS_WEBHOOK_KEY: bindings.secret(),
+			ADMIN_EMAILS: bindings.secret(),
 		},
 	},
 });

@@ -221,6 +221,18 @@ describe('relay mode auth', () => {
     expect(store.authRequired).toBe(false);
     expect(sockets).toHaveLength(1);
   });
+
+  test('reads the admin flag from /api/me and clears it on unauthorized close', async () => {
+    const { store, ws } = await loadRelay(() =>
+      jsonResponse(200, {
+        account: { id: 'owner', email: 'owner@example.com' },
+        admin: true,
+      }),
+    );
+    expect(store.admin).toBe(true);
+    ws.serverClose(4401);
+    expect(store.admin).toBe(false);
+  });
 });
 
 describe('relay socket states', () => {

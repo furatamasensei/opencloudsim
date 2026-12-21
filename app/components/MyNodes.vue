@@ -7,7 +7,7 @@ import { useSimulatorStore } from '~/stores/simulator';
 
 const simulator = useSimulatorStore();
 const market = useMarketStore();
-const { authRequired, account } = storeToRefs(simulator);
+const { authRequired, account, admin } = storeToRefs(simulator);
 const {
   myNodes,
   myLoading,
@@ -89,6 +89,8 @@ function showHistory(nodeId: string) {
         <a href="/">Marketplace</a>
         <a href="/?credits=1">Balance</a>
         <a href="/?usage=1">Usage</a>
+        <a href="/?earnings=1">Earnings</a>
+        <a v-if="admin" href="/?admin=1">Admin</a>
       </nav>
     </header>
     <p v-if="myError" class="error-text" role="alert">{{ myError }}</p>

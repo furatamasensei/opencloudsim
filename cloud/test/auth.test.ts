@@ -84,7 +84,7 @@ describe("auth", () => {
 		const { token, account } = await signup();
 		const me = await api("/api/me", { headers: bearer(token) });
 		expect(me.status).toBe(200);
-		expect(await me.json()).toEqual({ account });
+		expect(await me.json()).toEqual({ account, admin: false });
 
 		expect((await api("/api/me")).status).toBe(401);
 		expect((await api("/api/me", { headers: bearer("not-a-token") })).status).toBe(401);

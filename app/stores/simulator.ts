@@ -65,6 +65,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   const relayNodeId = ref<string | null>(null);
   const authRequired = ref(false);
   const account = ref<{ id: string; email: string } | null>(null);
+  const admin = ref(false);
   const authBusy = ref(false);
   const authError = ref<string | null>(null);
   const meter = ref<SessionMeter | null>(null);
@@ -585,6 +586,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
       } else if (event.code === 4401) {
         wanted = false;
         account.value = null;
+        admin.value = false;
         authRequired.value = true;
         state.value = 'error';
         showOverlay('Sign in required.', false);
@@ -606,12 +608,14 @@ export const useSimulatorStore = defineStore('simulator', () => {
     try {
       const res = await fetch('/api/me', { credentials: 'same-origin' });
       if (!res.ok) {
+        admin.value = false;
         authRequired.value = true;
         spinning.value = false;
         return;
       }
       const data = await res.json();
       account.value = data?.account ?? null;
+      admin.value = data?.admin === true;
       authRequired.value = false;
       authError.value = null;
       connectRelay();
@@ -639,6 +643,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
         return false;
       }
       account.value = data?.account ?? null;
+      admin.value = data?.admin === true;
       authRequired.value = false;
       connectRelay();
       return true;
@@ -744,6 +749,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
     authBusy,
     authError,
     account,
+    admin,
     meter,
     meterBillableMs,
     meterCostCredits,
