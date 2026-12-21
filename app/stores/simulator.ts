@@ -27,6 +27,10 @@ interface NoticeMessage {
   message: string;
 }
 
+/** Bottom strip (normalized y) where the home indicator lives, and the upward travel that means "go home". */
+const HOME_EDGE = 0.96;
+const HOME_SWIPE = 0.1;
+
 function clampUnit(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
@@ -443,18 +447,37 @@ export const useSimulatorStore = defineStore('simulator', () => {
 
   // Live touch stream: press goes out on pointerdown, drag samples follow the pointer, release
   // lifts on pointerup. iOS sees a real gesture instead of a replayed swipe after the fact.
+  // A press in the home-indicator strip is held back: idb touches carry no screen-edge flag, so
+  // iOS would read a swipe up from there as an in-app drag instead of the home gesture.
+  let edgeStart: { x: number; y: number } | null = null;
+
   function touchDown(x: number, y: number) {
     if (!isRunning.value) return;
+    if (clampUnit(y) >= HOME_EDGE) {
+      edgeStart = { x: clampUnit(x), y: clampUnit(y) };
+      return;
+    }
+    edgeStart = null;
     send({ type: 'touch', action: 'down', x: clampUnit(x), y: clampUnit(y) });
   }
 
   function touchMove(x: number, y: number) {
-    if (!isRunning.value) return;
+    if (!isRunning.value || edgeStart) return;
     send({ type: 'touch', action: 'move', x: clampUnit(x), y: clampUnit(y) });
   }
 
   function touchUp(x: number, y: number) {
     if (!isRunning.value) return;
+    const start = edgeStart;
+    edgeStart = null;
+    if (start) {
+      if (start.y - clampUnit(y) >= HOME_SWIPE) send({ type: 'button', button: 'home' });
+      else {
+        send({ type: 'touch', action: 'down', x: start.x, y: start.y });
+        send({ type: 'touch', action: 'up', x: start.x, y: start.y });
+      }
+      return;
+    }
     send({ type: 'touch', action: 'up', x: clampUnit(x), y: clampUnit(y) });
   }
 

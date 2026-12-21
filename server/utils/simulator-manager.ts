@@ -79,6 +79,7 @@ export function parseSimInput(raw: unknown): SimInput | null {
     }
     return null;
   }
+  if (r.type === 'button' && r.button === 'home') return { type: 'button', button: 'home' };
   if (r.type === 'text' && typeof r.text === 'string') {
     const text = r.text.replace(/[\r\n\t]+/g, ' ').slice(0, 200).trim();
     return text ? { type: 'text', text } : null;
