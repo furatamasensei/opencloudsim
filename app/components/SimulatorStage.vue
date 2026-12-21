@@ -185,6 +185,11 @@ onMounted(() => {
   store.connect();
 });
 
+function stop() {
+  store.stopSession();
+  window.location.assign('/');
+}
+
 onBeforeUnmount(() => {
   store.disconnect();
   store.setCanvas(null);
@@ -201,6 +206,7 @@ onBeforeUnmount(() => {
       <a v-if="balance !== null" class="balance-chip" href="/?credits=1" aria-label="Credit balance">
         {{ formatCredits(balance) }}
       </a>
+      <button v-if="meter" type="button" class="stop-button" @click="stop">Stop</button>
     </div>
     <div class="iphone" :style="iphoneStyle" role="application" aria-label="iOS Simulator">
       <div

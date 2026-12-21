@@ -674,7 +674,12 @@ export const useSimulatorStore = defineStore('simulator', () => {
     connectLocal();
   }
 
-  function disconnect() {
+  /** Ends the session on purpose: the relay frees the node now instead of holding it for a reconnect. */
+  function stopSession() {
+    disconnect(true);
+  }
+
+  function disconnect(stopped = false) {
     wanted = false;
     if (retryTimer) {
       clearTimeout(retryTimer);
@@ -691,7 +696,8 @@ export const useSimulatorStore = defineStore('simulator', () => {
     const input = inputSocket;
     inputSocket = null;
     try {
-      ws?.close();
+      if (stopped) ws?.close(1000, 'stop');
+      else ws?.close();
       input?.close();
     } catch {}
   }
@@ -758,6 +764,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
     outOfCredits,
     connect,
     disconnect,
+    stopSession,
     checkAuth,
     signIn,
     signUp,
