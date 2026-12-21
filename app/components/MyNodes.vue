@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia';
 import { onMounted, ref, watch } from 'vue';
-import { formatDuration, formatPrice, useMarketStore } from '~/stores/market';
+import { formatCredits, formatDuration, formatPrice, useMarketStore } from '~/stores/market';
 import type { MyNode } from '~/stores/market';
 import { useSimulatorStore } from '~/stores/simulator';
 
@@ -85,7 +85,10 @@ function showHistory(nodeId: string) {
   <main v-else class="mine">
     <header class="page-head">
       <h1>My nodes</h1>
-      <a href="/">Marketplace</a>
+      <nav class="page-links" aria-label="Account">
+        <a href="/">Marketplace</a>
+        <a href="/?usage=1">Usage</a>
+      </nav>
     </header>
     <p v-if="myError" class="error-text" role="alert">{{ myError }}</p>
     <p v-if="myLoading && myNodes.length === 0" class="empty">Loading your nodes…</p>
@@ -147,6 +150,12 @@ function showHistory(nodeId: string) {
               <span>
                 <strong>Duration</strong>
                 {{ session.durationMs === null ? '—' : formatDuration(session.durationMs) }}
+              </span>
+              <span v-if="session.billableMs != null">
+                <strong>Billable</strong> {{ formatDuration(session.billableMs) }}
+              </span>
+              <span v-if="session.hostShareCredits != null">
+                <strong>Host share</strong> {{ formatCredits(session.hostShareCredits) }}
               </span>
               <span><strong>End reason</strong> {{ session.endReason ?? '—' }}</span>
             </li>

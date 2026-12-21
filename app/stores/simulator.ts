@@ -27,6 +27,15 @@ interface NoticeMessage {
   message: string;
 }
 
+export interface SessionMeter {
+  sessionId: string;
+  startedAt: number;
+  pricePerHour: number;
+  pausedMs: number;
+  paused: boolean;
+  pausedSince: number | null;
+}
+
 /** Bottom strip (normalized y) where the home indicator lives, and the upward travel that means "go home". */
 const HOME_EDGE = 0.96;
 const HOME_SWIPE = 0.1;
@@ -57,6 +66,8 @@ export const useSimulatorStore = defineStore('simulator', () => {
   const account = ref<{ id: string; email: string } | null>(null);
   const authBusy = ref(false);
   const authError = ref<string | null>(null);
+  const meter = ref<SessionMeter | null>(null);
+  const meterNow = ref(0);
 
   const frameSrc = computed(() => frame.value?.src ?? '');
   const hasFrame = computed(() => frame.value !== null && !overlayVisible.value);
@@ -67,6 +78,17 @@ export const useSimulatorStore = defineStore('simulator', () => {
     }
     return deviceAspect.value ?? 390 / 844;
   });
+  const meterBillableMs = computed(() => {
+    const current = meter.value;
+    if (!current) return 0;
+    const until = current.paused ? (current.pausedSince ?? current.startedAt) : meterNow.value;
+    return Math.max(0, until - current.startedAt - current.pausedMs);
+  });
+  const meterCostCredits = computed(() => {
+    const current = meter.value;
+    return current ? (meterBillableMs.value * current.pricePerHour) / 3_600_000 : 0;
+  });
+  const meterPaused = computed(() => meter.value?.paused ?? false);
 
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -83,6 +105,13 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let lastInputSentAt = 0;
   let inputSocket: WebSocket | null = null;
   let relayPingTimer: ReturnType<typeof setInterval> | null = null;
+  let meterTimer: ReturnType<typeof setInterval> | null = null;
+  // Local clock minus server clock, from the relay's `now`; keeps the counter right on a skewed device clock.
+  let clockSkew = 0;
+  const serverNow = () => Date.now() - clockSkew;
+  const syncClock = (msg: Record<string, any>) => {
+    if (typeof msg.now === 'number' && Number.isFinite(msg.now)) clockSkew = Date.now() - msg.now;
+  };
   let stateAspect: number | null = null;
   let lastDecodedAt = 0;
   let drawnFrames = 0;
@@ -100,6 +129,51 @@ export const useSimulatorStore = defineStore('simulator', () => {
     spinning.value = spin;
     overlayText.value = text;
     frame.value = null;
+  }
+
+  function startMeterTimer() {
+    if (meterTimer !== null) return;
+    meterTimer = setInterval(() => {
+      meterNow.value = serverNow();
+    }, 1000);
+  }
+
+  function freezeMeter() {
+    if (meterTimer === null) return;
+    clearInterval(meterTimer);
+    meterTimer = null;
+    if (meter.value) meterNow.value = serverNow();
+  }
+
+  function applySession(msg: Record<string, any>) {
+    const startedAt = Number(msg.startedAt);
+    const pricePerHour = Number(msg.pricePerHour);
+    if (!Number.isFinite(startedAt) || !Number.isFinite(pricePerHour)) return;
+    const pausedMs = Number(msg.pausedMs);
+    syncClock(msg);
+    meter.value = {
+      sessionId: String(msg.sessionId ?? ''),
+      startedAt,
+      pricePerHour,
+      pausedMs: Number.isFinite(pausedMs) ? pausedMs : 0,
+      paused: Boolean(msg.paused),
+      pausedSince: typeof msg.pausedSince === 'number' ? msg.pausedSince : null,
+    };
+    meterNow.value = serverNow();
+    startMeterTimer();
+  }
+
+  function applyMeter(msg: Record<string, any>) {
+    if (!meter.value) return;
+    syncClock(msg);
+    const pausedMs = Number(msg.pausedMs);
+    meter.value = {
+      ...meter.value,
+      pausedMs: Number.isFinite(pausedMs) ? pausedMs : meter.value.pausedMs,
+      paused: Boolean(msg.paused),
+      pausedSince: typeof msg.pausedSince === 'number' ? msg.pausedSince : null,
+    };
+    meterNow.value = serverNow();
   }
 
   function showFrame(payload: FramePayload) {
@@ -408,7 +482,12 @@ export const useSimulatorStore = defineStore('simulator', () => {
       drawnFrames = 0;
     } else if (msg.type === 'pong' && typeof msg.t === 'number') {
       console.info('[ocs:net] rtt', `${Math.round(performance.now() - msg.t)}ms`);
+    } else if (msg.type === 'session') {
+      applySession(msg);
+    } else if (msg.type === 'meter') {
+      applyMeter(msg);
     } else if (msg.type === 'node-offline' && relayNodeId.value) {
+      freezeMeter();
       wanted = false;
       state.value = 'error';
       stopVideo();
@@ -468,6 +547,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
         relayPingTimer = null;
       }
       stopVideo();
+      freezeMeter();
       if (!wanted) return;
       if (event.code === 4409) {
         wanted = false;
@@ -579,6 +659,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
       relayPingTimer = null;
     }
     stopVideo();
+    freezeMeter();
     const ws = socket;
     socket = null;
     const input = inputSocket;
@@ -642,6 +723,10 @@ export const useSimulatorStore = defineStore('simulator', () => {
     authBusy,
     authError,
     account,
+    meter,
+    meterBillableMs,
+    meterCostCredits,
+    meterPaused,
     connect,
     disconnect,
     checkAuth,

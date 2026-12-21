@@ -10,6 +10,7 @@ const realSetTimeout = globalThis.setTimeout;
 const realSetInterval = globalThis.setInterval;
 const realClearInterval = globalThis.clearInterval;
 const realPerformance = globalThis.performance;
+const realDateNow = Date.now;
 
 class FakeSocket {
   static CONNECTING = 0;
@@ -63,6 +64,8 @@ let fetchHandler: (url: string, init?: any) => any = () => {
 };
 let timers: Array<() => void> = [];
 let intervals: Array<() => void> = [];
+let intervalMs: number[] = [];
+let clearedIntervals: number[] = [];
 let now = 1000;
 
 function jsonResponse(status: number, body: unknown) {
@@ -102,6 +105,8 @@ beforeEach(() => {
   fetchCalls = [];
   timers = [];
   intervals = [];
+  intervalMs = [];
+  clearedIntervals = [];
   now = 1000;
   setActivePinia(createPinia());
   (globalThis as any).WebSocket = FakeSocket;
@@ -114,11 +119,15 @@ beforeEach(() => {
     timers.push(fn);
     return timers.length;
   }) as any;
-  globalThis.setInterval = ((fn: () => void) => {
+  globalThis.setInterval = ((fn: () => void, ms: number) => {
     intervals.push(fn);
+    intervalMs.push(ms);
     return intervals.length;
   }) as any;
-  globalThis.clearInterval = (() => {}) as any;
+  globalThis.clearInterval = ((id: number) => {
+    clearedIntervals.push(id);
+  }) as any;
+  Date.now = () => now;
   Object.defineProperty(globalThis, 'performance', {
     value: { now: () => now },
     configurable: true,
@@ -133,6 +142,7 @@ afterEach(() => {
   globalThis.setTimeout = realSetTimeout;
   globalThis.setInterval = realSetInterval;
   globalThis.clearInterval = realClearInterval;
+  Date.now = realDateNow;
   Object.defineProperty(globalThis, 'performance', {
     value: realPerformance,
     configurable: true,
@@ -308,6 +318,129 @@ describe('relay single socket', () => {
     expect(last.type).toBe('ping');
     expect(typeof last.t).toBe('number');
     expect(sockets).toHaveLength(1);
+  });
+});
+
+describe('session meter', () => {
+  function sessionMessage(overrides: Record<string, unknown> = {}) {
+    return JSON.stringify({
+      type: 'session',
+      sessionId: 's1',
+      startedAt: now,
+      pricePerHour: 0.5,
+      pausedMs: 0,
+      paused: false,
+      ...overrides,
+    });
+  }
+
+  test('starts a 1 s tick on session and computes running billable time and cost', async () => {
+    const { store, ws } = await loadRelay();
+    expect(intervals).toHaveLength(1);
+    expect(intervalMs[0]).toBe(5000);
+
+    ws.open();
+    ws.message(sessionMessage());
+    expect(store.meter).toEqual({
+      sessionId: 's1',
+      startedAt: 1000,
+      pricePerHour: 0.5,
+      pausedMs: 0,
+      paused: false,
+      pausedSince: null,
+    });
+    expect(store.meterPaused).toBe(false);
+    expect(store.meterBillableMs).toBe(0);
+    expect(store.meterCostCredits).toBe(0);
+    expect(intervals).toHaveLength(2);
+    expect(intervalMs[1]).toBe(1000);
+
+    now += 72_000;
+    intervals[1]!();
+    expect(store.meterBillableMs).toBe(72_000);
+    expect(store.meterCostCredits).toBeCloseTo(0.01, 10);
+  });
+
+  test('corrects a skewed device clock with the relay server time', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    // Device clock runs 5 s ahead of the server: server start and server now are both `now - 5000`.
+    ws.message(sessionMessage({ startedAt: now - 5000, now: now - 5000 }));
+    expect(store.meterBillableMs).toBe(0);
+    now += 72_000;
+    intervals[1]!();
+    expect(store.meterBillableMs).toBe(72_000);
+    expect(store.meterCostCredits).toBeCloseTo(0.01, 10);
+  });
+
+  test('pauses the counter during a node outage and resumes without billing the gap', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    ws.message(sessionMessage());
+    now += 10_000;
+    intervals[1]!();
+    expect(store.meterBillableMs).toBe(10_000);
+
+    const pausedAt = now;
+    ws.message(JSON.stringify({ type: 'meter', pausedMs: 0, paused: true, pausedSince: pausedAt }));
+    expect(store.meterPaused).toBe(true);
+    expect(store.meter.pausedSince).toBe(pausedAt);
+
+    now += 6_000;
+    intervals[1]!();
+    expect(store.meterPaused).toBe(true);
+    expect(store.meterBillableMs).toBe(10_000);
+    expect(store.meterCostCredits).toBeCloseTo(10_000 * 0.5 / 3_600_000, 10);
+
+    const resumedAt = now;
+    ws.message(
+      JSON.stringify({
+        type: 'meter',
+        pausedMs: resumedAt - pausedAt,
+        paused: false,
+        pausedSince: null,
+      }),
+    );
+    expect(store.meterPaused).toBe(false);
+    expect(store.meterBillableMs).toBe(10_000);
+
+    now += 4_000;
+    intervals[1]!();
+    expect(store.meterBillableMs).toBe(14_000);
+    expect(store.meterCostCredits).toBeCloseTo(14_000 * 0.5 / 3_600_000, 10);
+  });
+
+  test('freezes final billable time and cost when the relay connection closes', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    ws.message(sessionMessage());
+    now += 5_000;
+    ws.serverClose(4404);
+
+    expect(store.meterBillableMs).toBe(5_000);
+    expect(store.meterCostCredits).toBeCloseTo(5_000 * 0.5 / 3_600_000, 10);
+    expect(clearedIntervals).toContain(2);
+
+    now += 60_000;
+    expect(store.meterBillableMs).toBe(5_000);
+    expect(store.meterCostCredits).toBeCloseTo(5_000 * 0.5 / 3_600_000, 10);
+  });
+
+  test('freezes at the pause moment when the node goes offline while paused', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    ws.message(sessionMessage());
+    now += 4_000;
+    intervals[1]!();
+    const pausedAt = now;
+    ws.message(JSON.stringify({ type: 'meter', pausedMs: 0, paused: true, pausedSince: pausedAt }));
+    now += 7_000;
+    ws.message(JSON.stringify({ type: 'node-offline' }));
+
+    expect(store.meterPaused).toBe(true);
+    expect(store.meterBillableMs).toBe(4_000);
+    expect(store.meterCostCredits).toBeCloseTo(4_000 * 0.5 / 3_600_000, 10);
+    expect(clearedIntervals).toContain(2);
   });
 });
 

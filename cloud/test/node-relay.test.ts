@@ -155,7 +155,7 @@ describe("node relay - node side", () => {
 		node.ws.send(JSON.stringify({ type: "notice", message: "small" }));
 
 		await waitFor(() => dev.messages.some((m) => parseMessage(m).message === "small"), 4000, "small notice");
-		expect(dev.messages).toHaveLength(1);
+		expect(dev.messages.map(parseMessage).filter((m) => m.type !== "session")).toHaveLength(1);
 		expect(dev.binary).toHaveLength(0);
 		await waitFor(
 			() => node.messages.some((m) => parseMessage(m).type === "renter" && parseMessage(m).connected === true),
