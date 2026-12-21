@@ -154,19 +154,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
               }
               ctx.drawImage(decoded, 0, 0);
               drawnFrames++;
-              const now = performance.now();
-              if (lastDecodedAt > 0) {
-                const gap = now - lastDecodedAt;
-                gapSum += gap;
-                gapMax = Math.max(gapMax, gap);
-                if (++gapCount >= 30) {
-                  console.info('[ocs:video] frames', `avg=${Math.round(gapSum / gapCount)}ms`, `max=${Math.round(gapMax)}ms`, `queue=${decoder?.decodeQueueSize ?? 0}`);
-                  gapSum = 0;
-                  gapMax = 0;
-                  gapCount = 0;
-                }
-              }
-              lastDecodedAt = now;
+              trackFrameGap();
               hasVideo.value = true;
               overlayVisible.value = false;
               spinning.value = false;
@@ -192,6 +180,23 @@ export const useSimulatorStore = defineStore('simulator', () => {
     }
   }
 
+  // Logs the gap between drawn frames every 30 frames, for both H.264 and MJPEG.
+  function trackFrameGap() {
+    const now = performance.now();
+    if (lastDecodedAt > 0) {
+      const gap = now - lastDecodedAt;
+      gapSum += gap;
+      gapMax = Math.max(gapMax, gap);
+      if (++gapCount >= 30) {
+        console.info('[ocs:video] frames', `avg=${Math.round(gapSum / gapCount)}ms`, `max=${Math.round(gapMax)}ms`, `queue=${decoder?.decodeQueueSize ?? 0}`);
+        gapSum = 0;
+        gapMax = 0;
+        gapCount = 0;
+      }
+    }
+    lastDecodedAt = now;
+  }
+
   function queueJpeg(bytes: Uint8Array) {
     pendingJpeg = bytes;
     if (!jpegBusy) void pumpJpeg();
@@ -214,6 +219,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
               }
               ctx.drawImage(bmp, 0, 0);
               drawnFrames++;
+              trackFrameGap();
               hasVideo.value = true;
               overlayVisible.value = false;
               spinning.value = false;
@@ -308,7 +314,21 @@ export const useSimulatorStore = defineStore('simulator', () => {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${window.location.host}/ws-input`);
     inputSocket = ws;
+    // This socket carries no video, so its echo time is the pure network + tunnel RTT.
+    const pingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+    }, 5000);
+    ws.onmessage = (event) => {
+      if (typeof event.data !== 'string') return;
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'pong' && typeof msg.t === 'number') {
+          console.info('[ocs:net] rtt', `${Math.round(performance.now() - msg.t)}ms`);
+        }
+      } catch {}
+    };
     ws.onclose = () => {
+      clearInterval(pingTimer);
       if (inputSocket === ws) inputSocket = null;
       if (wanted) setTimeout(connectInput, 1500);
     };
@@ -358,6 +378,9 @@ export const useSimulatorStore = defineStore('simulator', () => {
         if (msg.cid !== lastInputCid) return;
         const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
         console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
+        if (msg.moves) {
+          console.info('[ocs:input] gesture', `moves=${String(msg.moves.count)}`, `slowest=${String(msg.moves.maxMs)}ms`, `maxQueued=${String(msg.moves.maxQueued)}`);
+        }
         // Adaptive video rate: on a congested link the stream queues ahead of input.
         const requestFps = (fps: number) => {
           currentVideoFps = fps;
