@@ -23,6 +23,14 @@ import {
 	handleNodeSessions,
 	handlePatchMyNode,
 } from "./market";
+import {
+	handleIdentities,
+	handleOAuthCallback,
+	handleOAuthProviders,
+	handleOAuthStart,
+	handleSetPassword,
+	handleUnlinkIdentity,
+} from "./oauth";
 
 export { NodeRelay } from "./node-relay";
 
@@ -35,6 +43,25 @@ export default {
 		if (pathname === "/api/auth/signup" && method === "POST") return handleSignup(request, env);
 		if (pathname === "/api/auth/login" && method === "POST") return handleLogin(request, env);
 		if (pathname === "/api/auth/logout" && method === "POST") return handleLogout(request, env);
+		if (pathname === "/api/auth/providers" && method === "GET") return handleOAuthProviders(request, env);
+		if (pathname === "/api/auth/identities" && method === "GET") return handleIdentities(request, env);
+		if (pathname === "/api/auth/password" && method === "POST") return handleSetPassword(request, env);
+		if (pathname.startsWith("/api/auth/identities/") && method === "DELETE") {
+			const rawProvider = decodePathPart(pathname.slice("/api/auth/identities/".length));
+			if (rawProvider && !rawProvider.includes("/")) {
+				return handleUnlinkIdentity(request, env, rawProvider);
+			}
+		}
+		if (pathname.startsWith("/api/auth/") && method === "GET") {
+			const match = /^\/api\/auth\/([^/]+)\/(start|callback)$/.exec(pathname);
+			if (match) {
+				const rawProvider = decodePathPart(match[1]!);
+				if (rawProvider && !rawProvider.includes("/")) {
+					if (match[2] === "start") return handleOAuthStart(request, env, rawProvider);
+					return handleOAuthCallback(request, env, rawProvider);
+				}
+			}
+		}
 		if (pathname === "/api/me" && method === "GET") return handleMe(request, env);
 
 		if (pathname === "/api/market/nodes" && method === "GET") return handleMarketNodes(request, env);

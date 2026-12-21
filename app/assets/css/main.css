@@ -246,6 +246,36 @@ body {
   padding: 0;
 }
 
+.auth-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-card .auth-provider {
+  display: block;
+  padding: 10px 14px;
+  border: 1px solid #cfd4dc;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #111111;
+  font-size: 14px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.auth-card .auth-provider:hover,
+.auth-card .auth-provider:focus-visible {
+  border-color: #111111;
+}
+
+.auth-divider {
+  margin: 0;
+  text-align: center;
+  color: #5b6472;
+  font-size: 12px;
+}
+
 .auth-error {
   margin: 0;
   color: #b42318;
@@ -257,6 +287,7 @@ body {
 .usage,
 .credits,
 .earnings,
+.account,
 .admin {
   width: min(94vw, 760px);
   margin: 0 auto;
@@ -336,6 +367,7 @@ body {
 .mine input[type="text"],
 .earnings input[type="text"],
 .earnings input[type="email"],
+.account input[type="password"],
 .admin input[type="text"] {
   padding: 9px 11px;
   border: 1px solid #cfd4dc;
@@ -353,6 +385,9 @@ body {
 .credits button:focus-visible,
 .earnings input:focus-visible,
 .earnings button:focus-visible,
+.account input:focus-visible,
+.account button:focus-visible,
+.account-connect:focus-visible,
 .admin input:focus-visible,
 .admin button:focus-visible,
 .page-head a:focus-visible,
@@ -670,4 +705,38 @@ body {
   background: #111111;
   border-color: #111111;
   color: #ffffff;
+}
+
+.account-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.account-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-row-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.account-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-connect {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
