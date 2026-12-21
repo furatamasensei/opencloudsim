@@ -228,3 +228,10 @@ describe('drag move coalescing', () => {
     await manager.dispose();
   });
 });
+
+describe('home button input', () => {
+  test('accepts only the home button', () => {
+    expect(parseSimInput({ type: 'button', button: 'home' })).toEqual({ type: 'button', button: 'home' });
+    expect(parseSimInput({ type: 'button', button: 'lock' })).toBeNull();
+  });
+});
