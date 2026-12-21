@@ -1,6 +1,6 @@
 // Host CLI for the headless OpenCloudSim node (login, service management, foreground run).
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, openSync } from 'node:fs';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -39,6 +39,24 @@ export interface LaunchctlResult {
 }
 
 export type Launchctl = (args: string[]) => Promise<LaunchctlResult>;
+/** Starts `bin args` in the background with output appended to logPath; returns its pid. */
+export type SpawnDetached = (bin: string, args: string[], logPath: string) => number;
+
+function defaultSpawnDetached(bin: string, args: string[], logPath: string): number {
+  const out = openSync(logPath, 'a');
+  const child = spawn(bin, args, { detached: true, stdio: ['ignore', out, out] });
+  child.unref();
+  return child.pid ?? 0;
+}
+
+function defaultIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type CliManager = RelayManager & {
   dispose?: () => Promise<void>;
@@ -58,6 +76,9 @@ export interface CliDeps {
   now?: () => Date;
   exists?: (path: string) => boolean;
   launchctl?: Launchctl;
+  spawnDetached?: SpawnDetached;
+  isAlive?: (pid: number) => boolean;
+  kill?: (pid: number) => void;
   createManager?: (opts: { log: (line: string) => void }) => CliManager;
   createRelay?: (opts: RelayClientOptions) => RelayClient;
   registerSignals?: boolean;
@@ -76,6 +97,9 @@ export interface CliContext {
   now: () => Date;
   exists: (path: string) => boolean;
   launchctl: Launchctl;
+  spawnDetached: SpawnDetached;
+  isAlive: (pid: number) => boolean;
+  kill: (pid: number) => void;
   createManager: (opts: { log: (line: string) => void }) => CliManager;
   createRelay: (opts: RelayClientOptions) => RelayClient;
   registerSignals: boolean;
@@ -88,6 +112,7 @@ export interface CliPaths {
   launchAgentPath: string;
   logDir: string;
   logPath: string;
+  pidPath: string;
   localBinPath: string;
   dataDir: string;
   credentialsPath: string;
@@ -319,6 +344,7 @@ export function cliPaths(homeDir: string, binDir: string, env: NodeJS.ProcessEnv
     launchAgentPath: join(launchAgentDir, `${LAUNCH_AGENT_LABEL}.plist`),
     logDir,
     logPath: join(logDir, 'node.log'),
+    pidPath: join(logDir, 'node.pid'),
     localBinPath: join(homeDir, '.local', 'bin', 'opencloudsim'),
     dataDir,
     credentialsPath: join(dataDir, 'credentials.json'),
@@ -435,6 +461,9 @@ export function resolveContext(deps: CliDeps = {}): CliContext {
     now: deps.now ?? (() => new Date()),
     exists: deps.exists ?? ((path) => existsSync(path)),
     launchctl: deps.launchctl ?? spawnLaunchctl,
+    spawnDetached: deps.spawnDetached ?? defaultSpawnDetached,
+    isAlive: deps.isAlive ?? defaultIsAlive,
+    kill: deps.kill ?? ((pid) => { process.kill(pid, 'SIGTERM'); }),
     createManager: deps.createManager ?? ((opts) => new SimulatorManager({ log: opts.log })),
     createRelay: deps.createRelay ?? ((opts) => new RelayClient(opts)),
     registerSignals: deps.registerSignals ?? true,
@@ -525,12 +554,36 @@ async function startCommand(ctx: CliContext): Promise<number> {
     result = await ctx.launchctl(['bootstrap', domain, paths.launchAgentPath]);
     if (result.code === 0) break;
   }
-  if (result.code !== 0) {
+  if (result.code === 0) {
+    ctx.write('service started\n');
+    return 0;
+  }
+  // No desktop login (a headless Mac reached over SSH): launchd refuses agents, so run detached instead.
+  await rm(paths.launchAgentPath, { force: true });
+  await stopDetached(ctx, paths);
+  const pid = ctx.spawnDetached(join(ctx.binDir, 'opencloudsim'), ['run'], paths.logPath);
+  if (!pid) {
     ctx.write(`could not start service: ${result.stderr.trim() || `launchctl exited ${result.code}`}\n`);
     return 1;
   }
-  ctx.write('service started\n');
+  await writeFile(paths.pidPath, `${pid}\n`, 'utf8');
+  ctx.write('service started in the background (no desktop login: run opencloudsim start again after a restart)\n');
   return 0;
+}
+
+async function readPid(path: string): Promise<number | null> {
+  try {
+    const pid = Number((await readFile(path, 'utf8')).trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+async function stopDetached(ctx: CliContext, paths: CliPaths): Promise<void> {
+  const pid = await readPid(paths.pidPath);
+  if (pid !== null && ctx.isAlive(pid)) ctx.kill(pid);
+  await rm(paths.pidPath, { force: true });
 }
 
 async function stopCommand(ctx: CliContext): Promise<number> {
@@ -538,6 +591,7 @@ async function stopCommand(ctx: CliContext): Promise<number> {
   await ctx.launchctl(['bootout', `gui/${ctx.uid}`, paths.launchAgentPath]);
   await ctx.launchctl(['bootout', `user/${ctx.uid}`, paths.launchAgentPath]);
   await rm(paths.launchAgentPath, { force: true });
+  await stopDetached(ctx, paths);
   return 0;
 }
 
@@ -559,7 +613,9 @@ async function statusCommand(ctx: CliContext): Promise<number> {
   ctx.write(`account: ${creds?.email ?? 'not signed in'}\n`);
   ctx.write(`server: ${creds?.server ?? DEFAULT_SERVER}\n`);
   ctx.write(`node id: ${nodeId}\n`);
-  ctx.write(`service running: ${ctx.exists(paths.launchAgentPath) ? 'yes' : 'no'}\n`);
+  const pid = await readPid(paths.pidPath);
+  const running = ctx.exists(paths.launchAgentPath) || (pid !== null && ctx.isAlive(pid));
+  ctx.write(`service running: ${running ? 'yes' : 'no'}\n`);
   ctx.write(`version: ${version}\n`);
   ctx.write(`log: ${paths.logPath}\n`);
   return 0;

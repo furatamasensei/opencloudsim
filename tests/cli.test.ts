@@ -467,6 +467,7 @@ describe('service management commands', () => {
     const launchctl = recordingLaunchctl([1, 1, 1, 1]);
     let output = '';
     const code = await runCli(['start'], {
+      spawnDetached: () => 0,
       homeDir,
       env,
       binDir: join(homeDir, '.opencloudsim', 'bin'),
@@ -493,6 +494,40 @@ describe('service management commands', () => {
       ['bootout', 'user/501', plistPath],
       ['bootstrap', 'user/501', plistPath],
     ]);
+  });
+
+  test('start runs detached when launchd refuses both domains, and stop kills it', async () => {
+    const { homeDir, env, deps } = await makeContext();
+    await writeCredentials({ server: DEFAULT_SERVER, email: 'host@example.com', token: 'tok' }, env);
+    const launchctl = recordingLaunchctl([0, 125, 0, 5]);
+    const spawned: string[][] = [];
+    const killed: number[] = [];
+    let output = '';
+    const extra = {
+      launchctl: launchctl.launchctl,
+      spawnDetached: (bin: string, args: string[]) => {
+        spawned.push([bin, ...args]);
+        return 4242;
+      },
+      isAlive: (pid: number) => pid === 4242 && killed.length === 0,
+      kill: (pid: number) => {
+        killed.push(pid);
+      },
+      write: (text: string) => {
+        output += text;
+      },
+    };
+    expect(await runCli(['start'], { ...deps, ...extra })).toBe(0);
+    expect(spawned).toEqual([[join(homeDir, '.opencloudsim', 'bin', 'opencloudsim'), 'run']]);
+    expect(output).toContain('in the background');
+    const pidPath = join(homeDir, 'Library', 'Logs', 'OpenCloudSim', 'node.pid');
+    expect((await readFile(pidPath, 'utf8')).trim()).toBe('4242');
+    output = '';
+    await runCli(['status'], { ...deps, ...extra });
+    expect(output).toContain('service running: yes');
+    await runCli(['stop'], { ...deps, ...extra });
+    expect(killed).toEqual([4242]);
+    expect(existsSync(pidPath)).toBe(false);
   });
 
   test('stop boots out the LaunchAgent and removes the plist', async () => {
