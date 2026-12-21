@@ -17,6 +17,19 @@ export interface CreditEntry {
 
 const PAYMENT_POLL_MS = 3000;
 const PAYMENT_TIMEOUT_MS = 120_000;
+const CHECKOUT_AT_KEY = 'ocs_checkout_at';
+// Server and browser clocks differ; accept top-ups recorded slightly before the checkout click.
+const CLOCK_SLACK_MS = 60_000;
+// Returning without a recorded checkout (another tab or device): look this far back for the top-up.
+const UNKNOWN_CHECKOUT_LOOKBACK_MS = 15 * 60_000;
+
+function storage(): Storage | null {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
 
 export function formatCreditDelta(amount: number): string {
   const sign = amount > 0 ? '+' : amount < 0 ? '-' : '';
@@ -35,11 +48,13 @@ export const useCreditsStore = defineStore('credits', () => {
   const checkoutBusy = ref<string | null>(null);
   const checkoutError = ref<string | null>(null);
   const processing = ref(false);
+  const paymentStalled = ref(false);
 
   const needsTopUp = computed(() => balance.value !== null && balance.value <= 0);
 
   let payTimer: ReturnType<typeof setInterval> | null = null;
   let payBaseline = 0;
+  let paySince = 0;
   let payStartedAt = 0;
   let payBusy = false;
 
@@ -117,6 +132,7 @@ export const useCreditsStore = defineStore('credits', () => {
         checkoutError.value = 'Could not start checkout.';
         return false;
       }
+      storage()?.setItem(CHECKOUT_AT_KEY, String(Date.now()));
       if (typeof window !== 'undefined') window.location.assign(url);
       return true;
     } catch {
@@ -139,6 +155,7 @@ export const useCreditsStore = defineStore('credits', () => {
     if (payBusy || !processing.value) return;
     if (Date.now() - payStartedAt >= PAYMENT_TIMEOUT_MS) {
       stopPaymentPolling();
+      paymentStalled.value = true;
       return;
     }
     payBusy = true;
@@ -149,18 +166,34 @@ export const useCreditsStore = defineStore('credits', () => {
       if (!Number.isFinite(next)) return;
       balance.value = next;
       if (Array.isArray(result.data?.packs)) packs.value = result.data.packs;
-      if (next > payBaseline) {
-        if (Array.isArray(result.data?.entries)) entries.value = result.data.entries;
-        nextBefore.value = typeof result.data?.nextBefore === 'number' ? result.data.nextBefore : null;
-        stopPaymentPolling();
-      }
+      if (Array.isArray(result.data?.entries)) entries.value = result.data.entries;
+      nextBefore.value = typeof result.data?.nextBefore === 'number' ? result.data.nextBefore : null;
+      if (next > payBaseline || toppedUpSince()) finishPayment();
     } finally {
       payBusy = false;
     }
   }
 
+  function toppedUpSince(): boolean {
+    return entries.value.some((entry) => entry.kind === 'topup' && entry.amount > 0 && entry.createdAt >= paySince);
+  }
+
+  function finishPayment() {
+    stopPaymentPolling();
+    paymentStalled.value = false;
+    storage()?.removeItem(CHECKOUT_AT_KEY);
+  }
+
   function startPaymentPolling() {
     if (typeof window === 'undefined' || payTimer !== null) return;
+    const recorded = Number(storage()?.getItem(CHECKOUT_AT_KEY));
+    paySince = (Number.isFinite(recorded) && recorded > 0 ? recorded : Date.now() - UNKNOWN_CHECKOUT_LOOKBACK_MS) - CLOCK_SLACK_MS;
+    paymentStalled.value = false;
+    // The webhook often lands before the browser returns: done already, no waiting.
+    if (toppedUpSince()) {
+      finishPayment();
+      return;
+    }
     processing.value = true;
     payBaseline = balance.value ?? 0;
     payStartedAt = Date.now();
@@ -181,6 +214,7 @@ export const useCreditsStore = defineStore('credits', () => {
     checkoutBusy,
     checkoutError,
     processing,
+    paymentStalled,
     needsTopUp,
     load,
     loadOlder,

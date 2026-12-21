@@ -20,6 +20,7 @@ const {
   checkoutBusy,
   checkoutError,
   processing,
+  paymentStalled,
 } = storeToRefs(creditsStore);
 
 const checking = ref(true);
@@ -27,7 +28,14 @@ const paid = ref(false);
 
 async function loadCredits() {
   await creditsStore.load();
-  if (paid.value && creditsStore.balance !== null) creditsStore.startPaymentPolling();
+  if (paid.value && creditsStore.balance !== null) {
+    creditsStore.startPaymentPolling();
+    // Drop ?paid=1 so a reload does not wait for the same payment again.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('paid');
+    window.history.replaceState(null, '', url);
+    paid.value = false;
+  }
 }
 
 onMounted(async () => {
@@ -71,6 +79,9 @@ function formatTime(ms: number) {
       <p v-if="loading && balance === null" class="empty">Loading balance…</p>
       <p v-else-if="balance !== null" class="credit-balance">{{ formatCredits(balance) }}</p>
       <p v-if="processing" class="payment-status" role="status">Payment processing…</p>
+      <p v-else-if="paymentStalled" class="payment-status" role="status">
+        Payment not confirmed yet. It is added here as soon as Dodo confirms it; refresh in a minute.
+      </p>
     </section>
 
     <section class="usage-section" aria-labelledby="packs-heading">

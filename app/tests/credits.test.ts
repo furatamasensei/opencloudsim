@@ -35,7 +35,7 @@ function creditsPayload(overrides: Record<string, unknown> = {}) {
       { id: 'pack_25', credits: 25 },
     ],
     entries: [
-      { id: 'e2', kind: 'top_up', amount: 10, sessionId: null, createdAt: 5000 },
+      { id: 'e2', kind: 'topup', amount: 10, sessionId: null, createdAt: 5000 },
       { id: 'e1', kind: 'session', amount: -0.0013, sessionId: 's1', createdAt: 4000 },
     ],
     nextBefore: 4000,
@@ -110,7 +110,7 @@ describe('credits store', () => {
         return jsonResponse(200, {
           balance: 9.9987,
           packs: creditsPayload().packs,
-          entries: [{ id: 'e0', kind: 'top_up', amount: 10, sessionId: null, createdAt: 3000 }],
+          entries: [{ id: 'e0', kind: 'topup', amount: 10, sessionId: null, createdAt: 3000 }],
           nextBefore: null,
         });
       }
@@ -219,6 +219,42 @@ describe('credits store', () => {
     expect(fetchCalls).toHaveLength(3);
   });
 
+  test('finishes at once when the top-up landed before the browser came back', async () => {
+    const stored = new Map<string, string>([['ocs_checkout_at', '4500']]);
+    (globalThis as any).sessionStorage = {
+      getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => void stored.set(k, v),
+      removeItem: (k: string) => void stored.delete(k),
+    };
+    try {
+      // creditsPayload has a +10 top-up at createdAt 5000, after the checkout at 4500.
+      fetchHandler = () => jsonResponse(200, creditsPayload({ balance: 10 }));
+      const store = useCreditsStore();
+      await store.load();
+      store.startPaymentPolling();
+      expect(store.processing).toBe(false);
+      expect(store.paymentStalled).toBe(false);
+      expect(intervals).toHaveLength(0);
+      expect(stored.has('ocs_checkout_at')).toBe(false);
+    } finally {
+      delete (globalThis as any).sessionStorage;
+    }
+  });
+
+  test('finishes when a new top-up entry appears even if another charge kept the balance flat', async () => {
+    let payload = creditsPayload({ balance: 10, entries: [] });
+    fetchHandler = () => jsonResponse(200, payload);
+    const store = useCreditsStore();
+    await store.load();
+    store.startPaymentPolling();
+    expect(store.processing).toBe(true);
+    payload = creditsPayload({ balance: 10, entries: [{ id: 'e9', kind: 'topup', amount: 10, sessionId: null, createdAt: now }] });
+    now += 3000;
+    intervals[0]!.fn();
+    await settle();
+    expect(store.processing).toBe(false);
+  });
+
   test('stops polling after two minutes without a balance rise', async () => {
     fetchHandler = () => jsonResponse(200, creditsPayload({ balance: 10 }));
     const store = useCreditsStore();
@@ -240,6 +276,7 @@ describe('credits store', () => {
     expect(fetchCalls).toHaveLength(2);
     expect(store.processing).toBe(false);
     expect(cleared).toEqual([poll.id]);
+    expect(store.paymentStalled).toBe(true);
   });
 
   test('needs a top up only when a known balance is zero or below', async () => {
