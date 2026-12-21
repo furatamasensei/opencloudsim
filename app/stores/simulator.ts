@@ -52,6 +52,11 @@ export const useSimulatorStore = defineStore('simulator', () => {
   const overlayVisible = ref(true);
   const spinning = ref(true);
   const hasVideo = ref(false);
+  const relayNodeId = ref<string | null>(null);
+  const authRequired = ref(false);
+  const account = ref<{ id: string; email: string } | null>(null);
+  const authBusy = ref(false);
+  const authError = ref<string | null>(null);
 
   const frameSrc = computed(() => frame.value?.src ?? '');
   const hasFrame = computed(() => frame.value !== null && !overlayVisible.value);
@@ -77,6 +82,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   let awaitingKey = true;
   let lastInputSentAt = 0;
   let inputSocket: WebSocket | null = null;
+  let relayPingTimer: ReturnType<typeof setInterval> | null = null;
   let stateAspect: number | null = null;
   let lastDecodedAt = 0;
   let drawnFrames = 0;
@@ -341,7 +347,76 @@ export const useSimulatorStore = defineStore('simulator', () => {
     };
   }
 
-  function connect() {
+  function handleMessage(event: MessageEvent) {
+    if (event.data instanceof ArrayBuffer) {
+      handleVideoChunk(event.data);
+      return;
+    }
+    if (typeof event.data !== 'string') return;
+    let msg: Record<string, any>;
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (msg.type === 'state') applyState(msg as SimulatorStateMessage);
+    else if (msg.type === 'frame') showFrame(msg as FramePayload);
+    else if (msg.type === 'video-config') {
+      console.info('[ocs:video] config', String(msg.codec));
+      resetVideoMeta();
+      configureVideo(String(msg.codec));
+    } else if (msg.type === 'video-meta') {
+      const screen = msg.screen;
+      if (typeof msg.aspect === 'number' && msg.aspect > 0) deviceAspect.value = msg.aspect;
+      if (Array.isArray(screen) && screen.length === 4) {
+        videoScreen.value = [Number(screen[0]), Number(screen[1]), Number(screen[2]), Number(screen[3])];
+        console.info('[ocs:video] screen rect', JSON.stringify(videoScreen.value));
+      }
+    } else if (msg.type === 'video-stop') stopVideo();
+    else if (msg.type === 'input-ack') {
+      if (msg.cid !== lastInputCid) return;
+      const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
+      console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
+      if (msg.moves) {
+        console.info('[ocs:input] gesture', `moves=${String(msg.moves.count)}`, `slowest=${String(msg.moves.maxMs)}ms`, `dropped=${String(msg.moves.dropped)}`);
+      }
+      // Adaptive video rate: on a congested link the stream queues ahead of input.
+      const requestFps = (fps: number) => {
+        currentVideoFps = fps;
+        fastAckStreak = 0;
+        const target = relayNodeId.value ? socket : inputSocket;
+        if (target && target.readyState === WebSocket.OPEN) target.send(JSON.stringify({ type: 'video-fps', fps }));
+        console.info('[ocs:video] adapting fps ->', fps);
+      };
+      if (roundtrip > 0) {
+        if (rttBaseline === 0 || roundtrip < rttBaseline) rttBaseline = roundtrip;
+        const slow = Math.max(700, rttBaseline * 2.5);
+        const verySlow = Math.max(1400, rttBaseline * 4);
+        const fast = Math.max(500, rttBaseline * 1.5);
+        if (roundtrip > verySlow && currentVideoFps > 4) requestFps(4);
+        else if (roundtrip > slow && currentVideoFps > 8) requestFps(8);
+        else if (roundtrip < fast && currentVideoFps < 15) {
+          if (++fastAckStreak >= 6) requestFps(15);
+        } else if (roundtrip >= fast) {
+          fastAckStreak = 0;
+        }
+      }
+    } else if (msg.type === 'video-produced') {
+      console.info('[ocs:video] produced', `fps=${String(msg.fps)}`, `kb/s=${String(msg.kbps)}`, `peak=${String(msg.peak)}/s`, `idle=${String(msg.zeros)}s`);
+    } else if (msg.type === 'video-stats') {
+      console.info('[ocs:video] transport', `out=${String(msg.kbpsOut)}KB/s`, `buffer=${String(msg.bufferKb)}KB`, `drawn=${drawnFrames}`);
+      drawnFrames = 0;
+    } else if (msg.type === 'pong' && typeof msg.t === 'number') {
+      console.info('[ocs:net] rtt', `${Math.round(performance.now() - msg.t)}ms`);
+    } else if (msg.type === 'node-offline' && relayNodeId.value) {
+      wanted = false;
+      state.value = 'error';
+      stopVideo();
+      showOverlay('The node went offline.', false);
+    } else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
+  }
+
+  function connectLocal() {
     wanted = true;
     if (typeof window === 'undefined') return;
     if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
@@ -351,68 +426,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
     const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
     ws.binaryType = 'arraybuffer';
     socket = ws;
-
-    ws.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) {
-        handleVideoChunk(event.data);
-        return;
-      }
-      if (typeof event.data !== 'string') return;
-      let msg: Record<string, any>;
-      try {
-        msg = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (msg.type === 'state') applyState(msg as SimulatorStateMessage);
-      else if (msg.type === 'frame') showFrame(msg as FramePayload);
-      else if (msg.type === 'video-config') {
-        console.info('[ocs:video] config', String(msg.codec));
-        resetVideoMeta();
-        configureVideo(String(msg.codec));
-      } else if (msg.type === 'video-meta') {
-        const screen = msg.screen;
-        if (typeof msg.aspect === 'number' && msg.aspect > 0) deviceAspect.value = msg.aspect;
-        if (Array.isArray(screen) && screen.length === 4) {
-          videoScreen.value = [Number(screen[0]), Number(screen[1]), Number(screen[2]), Number(screen[3])];
-          console.info('[ocs:video] screen rect', JSON.stringify(videoScreen.value));
-        }
-      } else if (msg.type === 'video-stop') stopVideo();
-      else if (msg.type === 'input-ack') {
-        if (msg.cid !== lastInputCid) return;
-        const roundtrip = lastInputSentAt > 0 ? Math.round(performance.now() - lastInputSentAt) : -1;
-        console.info('[ocs:input] ack', String(msg.kind), `ok=${String(msg.ok)}`, `server=${String(msg.ms)}ms`, `roundtrip=${roundtrip}ms`, msg.error ? `err=${String(msg.error)}` : '');
-        if (msg.moves) {
-          console.info('[ocs:input] gesture', `moves=${String(msg.moves.count)}`, `slowest=${String(msg.moves.maxMs)}ms`, `dropped=${String(msg.moves.dropped)}`);
-        }
-        // Adaptive video rate: on a congested link the stream queues ahead of input.
-        const requestFps = (fps: number) => {
-          currentVideoFps = fps;
-          fastAckStreak = 0;
-          const input = inputSocket;
-          if (input && input.readyState === WebSocket.OPEN) input.send(JSON.stringify({ type: 'video-fps', fps }));
-          console.info('[ocs:video] adapting fps ->', fps);
-        };
-        if (roundtrip > 0) {
-          if (rttBaseline === 0 || roundtrip < rttBaseline) rttBaseline = roundtrip;
-          const slow = Math.max(700, rttBaseline * 2.5);
-          const verySlow = Math.max(1400, rttBaseline * 4);
-          const fast = Math.max(500, rttBaseline * 1.5);
-          if (roundtrip > verySlow && currentVideoFps > 4) requestFps(4);
-          else if (roundtrip > slow && currentVideoFps > 8) requestFps(8);
-          else if (roundtrip < fast && currentVideoFps < 15) {
-            if (++fastAckStreak >= 6) requestFps(15);
-          } else if (roundtrip >= fast) {
-            fastAckStreak = 0;
-          }
-        }
-      } else if (msg.type === 'video-produced') {
-        console.info('[ocs:video] produced', `fps=${String(msg.fps)}`, `kb/s=${String(msg.kbps)}`, `peak=${String(msg.peak)}/s`, `idle=${String(msg.zeros)}s`);
-      } else if (msg.type === 'video-stats') {
-        console.info('[ocs:video] transport', `out=${String(msg.kbpsOut)}KB/s`, `buffer=${String(msg.bufferKb)}KB`, `drawn=${drawnFrames}`);
-        drawnFrames = 0;
-      } else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
-    };
+    ws.onmessage = handleMessage;
 
     ws.onclose = () => {
       if (socket === ws) socket = null;
@@ -420,7 +434,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
       if (!wanted) return;
       state.value = 'connecting';
       showOverlay('Reconnecting…', true);
-      retryTimer = setTimeout(connect, 1500);
+      retryTimer = setTimeout(connectLocal, 1500);
     };
 
     ws.onerror = () => {
@@ -428,11 +442,137 @@ export const useSimulatorStore = defineStore('simulator', () => {
     };
   }
 
+  function connectRelay() {
+    wanted = true;
+    if (typeof window === 'undefined' || !relayNodeId.value) return;
+    if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/relay/dev/${encodeURIComponent(relayNodeId.value)}`);
+    ws.binaryType = 'arraybuffer';
+    socket = ws;
+    state.value = 'connecting';
+    showOverlay('Connecting to node…', true);
+    relayPingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+    }, 5000);
+    ws.onmessage = handleMessage;
+
+    ws.onclose = (event: CloseEvent) => {
+      if (socket === ws) socket = null;
+      if (relayPingTimer) {
+        clearInterval(relayPingTimer);
+        relayPingTimer = null;
+      }
+      stopVideo();
+      if (!wanted) return;
+      if (event.code === 4409) {
+        wanted = false;
+        state.value = 'error';
+        showOverlay('This node is busy right now.', false);
+      } else if (event.code === 4404) {
+        wanted = false;
+        state.value = 'error';
+        showOverlay('This node is offline.', false);
+      } else if (event.code === 4401) {
+        wanted = false;
+        account.value = null;
+        authRequired.value = true;
+        state.value = 'error';
+        showOverlay('Sign in required.', false);
+      } else {
+        state.value = 'connecting';
+        showOverlay('Reconnecting…', true);
+        retryTimer = setTimeout(connectRelay, 1500);
+      }
+    };
+
+    ws.onerror = () => {
+      // onclose runs next and handles reconnecting.
+    };
+  }
+
+  async function checkAuth() {
+    authBusy.value = true;
+    showOverlay('Checking sign-in…', true);
+    try {
+      const res = await fetch('/api/me', { credentials: 'same-origin' });
+      if (!res.ok) {
+        authRequired.value = true;
+        spinning.value = false;
+        return;
+      }
+      const data = await res.json();
+      account.value = data?.account ?? null;
+      authRequired.value = false;
+      authError.value = null;
+      connectRelay();
+    } catch {
+      authRequired.value = true;
+      spinning.value = false;
+    } finally {
+      authBusy.value = false;
+    }
+  }
+
+  async function authenticate(path: string, email: string, password: string): Promise<boolean> {
+    authBusy.value = true;
+    authError.value = null;
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        authError.value = typeof data?.error === 'string' ? data.error : 'Something went wrong. Try again.';
+        return false;
+      }
+      account.value = data?.account ?? null;
+      authRequired.value = false;
+      connectRelay();
+      return true;
+    } catch {
+      authError.value = 'Network error. Try again.';
+      return false;
+    } finally {
+      authBusy.value = false;
+    }
+  }
+
+  function signIn(email: string, password: string) {
+    return authenticate('/api/auth/login', email, password);
+  }
+
+  function signUp(email: string, password: string) {
+    return authenticate('/api/auth/signup', email, password);
+  }
+
+  async function connect() {
+    if (typeof window === 'undefined') return;
+    const nodeId = new URLSearchParams(window.location.search).get('node');
+    if (nodeId) {
+      relayNodeId.value = nodeId;
+      await checkAuth();
+      return;
+    }
+    connectLocal();
+  }
+
   function disconnect() {
     wanted = false;
     if (retryTimer) {
       clearTimeout(retryTimer);
       retryTimer = null;
+    }
+    if (relayPingTimer) {
+      clearInterval(relayPingTimer);
+      relayPingTimer = null;
     }
     stopVideo();
     const ws = socket;
@@ -494,8 +634,14 @@ export const useSimulatorStore = defineStore('simulator', () => {
     hasVideo,
     isRunning,
     aspectRatio,
+    authRequired,
+    authBusy,
+    authError,
+    account,
     connect,
     disconnect,
+    signIn,
+    signUp,
     setCanvas,
     videoScreen,
     touchDown,

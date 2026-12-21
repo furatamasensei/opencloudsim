@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useSimulatorStore } from '~/stores/simulator';
 
 const store = useSimulatorStore();
-const { frameSrc, hasFrame, hasVideo, overlayVisible, spinning, overlayText, aspectRatio } = storeToRefs(store);
+const { frameSrc, hasFrame, hasVideo, overlayVisible, spinning, overlayText, aspectRatio, authRequired } = storeToRefs(store);
 
 const screenEl = ref<HTMLElement | null>(null);
 const canvasEl = ref<HTMLCanvasElement | null>(null);
@@ -137,8 +137,11 @@ function preventContextMenu(event: Event) {
   event.preventDefault();
 }
 
+watch(canvasEl, (element) => {
+  store.setCanvas(element);
+});
+
 onMounted(() => {
-  store.setCanvas(canvasEl.value);
   store.connect();
 });
 
@@ -149,7 +152,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="stage">
+  <RelaySignIn v-if="authRequired" />
+  <main v-else class="stage">
     <div class="iphone" :style="iphoneStyle" role="application" aria-label="iOS Simulator">
       <div
         ref="screenEl"

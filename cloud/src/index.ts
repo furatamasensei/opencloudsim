@@ -1,0 +1,119 @@
+import {
+	authenticateBearer,
+	authenticateRequest,
+	handleLogin,
+	handleLogout,
+	handleMe,
+	handleSignup,
+	json,
+} from "./auth";
+
+export { NodeRelay } from "./node-relay";
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		const url = new URL(request.url);
+		const { pathname } = url;
+		const method = request.method;
+
+		if (pathname === "/api/auth/signup" && method === "POST") return handleSignup(request, env);
+		if (pathname === "/api/auth/login" && method === "POST") return handleLogin(request, env);
+		if (pathname === "/api/auth/logout" && method === "POST") return handleLogout(request, env);
+		if (pathname === "/api/me" && method === "GET") return handleMe(request, env);
+
+		if (pathname === "/api/my/nodes" && method === "GET") {
+			const auth = await authenticateRequest(request, env.DB);
+			if (!auth) return json({ error: "unauthorized" }, 401);
+			const result = await env.DB.prepare(
+				"SELECT id, status, device_model, ios_version, last_seen_at FROM nodes WHERE owner_id = ? ORDER BY last_seen_at DESC",
+			)
+				.bind(auth.account.id)
+				.all<{
+					id: string;
+					status: string;
+					device_model: string;
+					ios_version: string;
+					last_seen_at: number;
+				}>();
+			return json(
+				result.results.map((row) => ({
+					id: row.id,
+					status: row.status,
+					deviceModel: row.device_model,
+					iosVersion: row.ios_version,
+					lastSeenAt: row.last_seen_at,
+				})),
+			);
+		}
+
+		if (pathname.startsWith("/api/nodes/") && method === "GET") {
+			const auth = await authenticateRequest(request, env.DB);
+			if (!auth) return json({ error: "unauthorized" }, 401);
+			const nodeId = decodePathPart(pathname.slice("/api/nodes/".length));
+			if (!nodeId || nodeId.includes("/")) return json({ error: "not found" }, 404);
+			const row = await env.DB.prepare("SELECT id, status, device_model, ios_version FROM nodes WHERE id = ?")
+				.bind(nodeId)
+				.first<{ id: string; status: string; device_model: string; ios_version: string }>();
+			if (!row) return json({ error: "node not found" }, 404);
+			return json({
+				id: row.id,
+				status: row.status,
+				deviceModel: row.device_model,
+				iosVersion: row.ios_version,
+			});
+		}
+
+		if (pathname === "/relay/node") return handleNodeRelay(request, env);
+		if (pathname.startsWith("/relay/dev/")) return handleDeveloperRelay(request, env, pathname.slice("/relay/dev/".length));
+
+		if (pathname.startsWith("/api/")) return json({ error: "not found" }, 404);
+		return json({ error: "not found" }, 404);
+	},
+} satisfies ExportedHandler<Env>;
+
+async function handleNodeRelay(request: Request, env: Env): Promise<Response> {
+	if ((request.headers.get("Upgrade") ?? "").toLowerCase() !== "websocket") {
+		return json({ error: "expected websocket upgrade" }, 426);
+	}
+	const nodeId = new URL(request.url).searchParams.get("nodeId");
+	if (!nodeId || nodeId.length > 128) return json({ error: "nodeId required" }, 400);
+	const auth = await authenticateBearer(request, env.DB);
+	if (!auth) return json({ error: "unauthorized" }, 401);
+	const existing = await env.DB.prepare("SELECT owner_id FROM nodes WHERE id = ?")
+		.bind(nodeId)
+		.first<{ owner_id: string }>();
+	if (existing && existing.owner_id !== auth.account.id) {
+		return json({ error: "node belongs to another account" }, 403);
+	}
+	const headers = new Headers(request.headers);
+	headers.delete("x-ocs-account-id");
+	headers.delete("x-ocs-node-id");
+	headers.set("x-ocs-account-id", auth.account.id);
+	headers.set("x-ocs-node-id", nodeId);
+	const stub = env.NODE_RELAY.getByName(nodeId);
+	return stub.fetch(new Request(request, { headers }));
+}
+
+function decodePathPart(value: string): string | null {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return null;
+	}
+}
+
+async function handleDeveloperRelay(request: Request, env: Env, rawNodeId: string): Promise<Response> {
+	if ((request.headers.get("Upgrade") ?? "").toLowerCase() !== "websocket") {
+		return json({ error: "expected websocket upgrade" }, 426);
+	}
+	const nodeId = decodePathPart(rawNodeId);
+	if (!nodeId || nodeId.includes("/") || nodeId.length > 128) return json({ error: "not found" }, 404);
+	const auth = await authenticateRequest(request, env.DB);
+	const headers = new Headers(request.headers);
+	headers.delete("x-ocs-account-id");
+	headers.delete("x-ocs-node-id");
+	if (auth) headers.set("x-ocs-account-id", auth.account.id);
+	headers.set("x-ocs-node-id", nodeId);
+	const stub = env.NODE_RELAY.getByName(nodeId);
+	return stub.fetch(new Request(request, { headers }));
+}
