@@ -14,7 +14,8 @@
     "postinstall": "nuxt prepare",
     "test:ios": "bun run scripts/ios-smoke.ts",
     "node:mac": "node scripts/build-node.mjs darwin-arm64",
-    "node:mac-x64": "node scripts/build-node.mjs darwin-x64"
+    "node:mac-x64": "node scripts/build-node.mjs darwin-x64",
+    "build:node": "node scripts/build-node.mjs --all"
   },
   "dependencies": {
     "@pinia/nuxt": "^1.0.3",

@@ -139,16 +139,22 @@ Protocol details: `specs/002-node-relay/contracts/`.
 
 ### Host quickstart
 
-The GUI (`gui/`) signs in, stores the token in the OS keychain and runs the node in relay mode:
+On a Mac, one command installs the node, its background service and any missing prerequisites (Xcode, iOS runtime, idb). Re-running it updates in place and keeps your sign-in and node identity.
 
 ```bash
-cd gui
-flutter test
-flutter run -d macos --dart-define=OCS_SERVER=https://<your-worker-host> --dart-define=OCS_NODE_BIN=/path/to/opencloudsim-node
+curl -fsSL https://opencloudsim.pratamatama1024.workers.dev/install.sh | sh
 ```
 
-Headless equivalent: `OCS_TOKEN=<host token> ./opencloudsim-node --relay wss://<your-worker-host>`.
-The node prints JSON lines (`log`, `status`, `renter`) and stops cleanly on `stop` from stdin.
+| Command | Behavior |
+|---|---|
+| `opencloudsim login [--email E] [--server URL]` | Prompts for email and hidden password, stores credentials (mode 0600) |
+| `opencloudsim logout` | Stops the node and deletes stored sign-in |
+| `opencloudsim start` | Starts the node as a login background service |
+| `opencloudsim stop` | Stops the node and keeps it off across logins |
+| `opencloudsim run [--device NAME]` | Runs the relay node in the foreground (used by the service) |
+| `opencloudsim status` | Prints account, server, node id, service state, version and log path |
+| `opencloudsim uninstall` | Removes the service, binaries, credentials, node id and logs |
+| `opencloudsim --version`, `opencloudsim help` | Prints the version or usage |
 
 ### Developer quickstart
 

@@ -2,6 +2,7 @@
 // Headless CLI device node: boots the local native iOS Simulator, logs to the terminal, and
 // exposes the device API + WebSocket stream for remote browser clients (no UI is served here).
 import { getSimulatorManager, SimulatorManager } from '../server/utils/simulator-manager';
+import { parseArgs, runCli } from './cli';
 import { loadOrCreateNodeId, RelayClient, writeRelayEvent, type RelayEvent } from './relay';
 
 function arg(name: string, fallback: string): string {
@@ -68,6 +69,12 @@ async function runRelayMode(url: string): Promise<number> {
 const relayIndex = process.argv.indexOf('--relay');
 if (relayIndex >= 0) {
   process.exit(await runRelayMode(process.argv[relayIndex + 1] ?? ''));
+}
+
+const cliArgs = process.argv.slice(2);
+const parsedCli = parseArgs(cliArgs);
+if (parsedCli.command !== null || parsedCli.flags.version || parsedCli.flags.help) {
+  process.exit(await runCli(cliArgs));
 }
 
 const port = Number(arg('--port', process.env.PORT ?? '3000'));
