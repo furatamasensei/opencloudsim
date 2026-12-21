@@ -9,6 +9,8 @@ export default defineConfig({
 			miniflare: {
 				bindings: {
 					TEST_MIGRATIONS: await readD1Migrations(path.join(import.meta.dirname, "migrations")),
+					DODO_PAYMENTS_API_KEY: "test_api_key_placeholder",
+					DODO_PAYMENTS_WEBHOOK_KEY: "***REMOVED***",
 				},
 			},
 		})),

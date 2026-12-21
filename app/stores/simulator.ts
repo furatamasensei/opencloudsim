@@ -34,6 +34,7 @@ export interface SessionMeter {
   pausedMs: number;
   paused: boolean;
   pausedSince: number | null;
+  allowedMs?: number;
 }
 
 /** Bottom strip (normalized y) where the home indicator lives, and the upward travel that means "go home". */
@@ -68,6 +69,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
   const authError = ref<string | null>(null);
   const meter = ref<SessionMeter | null>(null);
   const meterNow = ref(0);
+  const outOfCredits = ref(false);
 
   const frameSrc = computed(() => frame.value?.src ?? '');
   const hasFrame = computed(() => frame.value !== null && !overlayVisible.value);
@@ -89,6 +91,11 @@ export const useSimulatorStore = defineStore('simulator', () => {
     return current ? (meterBillableMs.value * current.pricePerHour) / 3_600_000 : 0;
   });
   const meterPaused = computed(() => meter.value?.paused ?? false);
+  const meterTimeLeftMs = computed(() => {
+    const allowed = meter.value?.allowedMs;
+    if (typeof allowed !== 'number') return null;
+    return Math.max(0, allowed - meterBillableMs.value);
+  });
 
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -151,7 +158,7 @@ export const useSimulatorStore = defineStore('simulator', () => {
     if (!Number.isFinite(startedAt) || !Number.isFinite(pricePerHour)) return;
     const pausedMs = Number(msg.pausedMs);
     syncClock(msg);
-    meter.value = {
+    const next: SessionMeter = {
       sessionId: String(msg.sessionId ?? ''),
       startedAt,
       pricePerHour,
@@ -159,6 +166,8 @@ export const useSimulatorStore = defineStore('simulator', () => {
       paused: Boolean(msg.paused),
       pausedSince: typeof msg.pausedSince === 'number' ? msg.pausedSince : null,
     };
+    if (typeof msg.allowedMs === 'number' && Number.isFinite(msg.allowedMs)) next.allowedMs = msg.allowedMs;
+    meter.value = next;
     meterNow.value = serverNow();
     startMeterTimer();
   }
@@ -492,6 +501,13 @@ export const useSimulatorStore = defineStore('simulator', () => {
       state.value = 'error';
       stopVideo();
       showOverlay('The node went offline.', false);
+    } else if (msg.type === 'credits-exhausted') {
+      freezeMeter();
+      wanted = false;
+      state.value = 'error';
+      stopVideo();
+      outOfCredits.value = true;
+      showOverlay('Out of credits', false);
     } else if (msg.type === 'notice') console.warn('[opencloudsim]', msg.message);
   }
 
@@ -549,7 +565,12 @@ export const useSimulatorStore = defineStore('simulator', () => {
       stopVideo();
       freezeMeter();
       if (!wanted) return;
-      if (event.code === 4409) {
+      if (event.code === 4402) {
+        wanted = false;
+        state.value = 'error';
+        outOfCredits.value = true;
+        showOverlay('Out of credits', false);
+      } else if (event.code === 4409) {
         wanted = false;
         state.value = 'error';
         showOverlay('This node is busy right now.', false);
@@ -727,6 +748,8 @@ export const useSimulatorStore = defineStore('simulator', () => {
     meterBillableMs,
     meterCostCredits,
     meterPaused,
+    meterTimeLeftMs,
+    outOfCredits,
     connect,
     disconnect,
     checkAuth,
