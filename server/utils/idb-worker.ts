@@ -12,13 +12,16 @@ export const IDB_WORKER_SCRIPT = "import asyncio\nimport json\nimport logging\ni
 
 /** Reads the interpreter from the idb console script shebang (the venv that has fb-idb installed). */
 export async function resolveIdbPython(idbPath: string): Promise<string | null> {
-  let firstLine: string;
+  let content: string;
   try {
-    const content = await readFile(idbPath, 'utf8');
-    firstLine = content.split(/\r?\n/, 1)[0] ?? '';
+    content = await readFile(idbPath, 'utf8');
   } catch {
     return null;
   }
+  // pip writes a /bin/sh trampoline when the interpreter path has spaces: '''exec' "/path/python3" "$0" "$@"
+  const trampoline = content.match(/^#!\s*\/bin\/sh\r?\n'''exec' "([^"]+)"/);
+  if (trampoline) return trampoline[1]!;
+  const firstLine = content.split(/\r?\n/, 1)[0] ?? '';
   const match = firstLine.match(/^#!\s*(\S+)(?:\s+(.*))?$/);
   if (!match) return null;
   const bin = match[1]!;
