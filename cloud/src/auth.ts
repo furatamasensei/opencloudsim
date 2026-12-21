@@ -159,12 +159,22 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
 	}
 }
 
-function normalizeEmail(value: unknown): string | null {
+export function normalizeEmail(value: unknown): string | null {
 	if (typeof value !== "string") return null;
 	const email = value.trim().toLowerCase();
 	if (email.length === 0 || email.length > 254) return null;
 	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
 	return email;
+}
+
+export function isAdminEmail(adminEmails: string | undefined, email: string): boolean {
+	if (!adminEmails) return false;
+	const target = email.trim().toLowerCase();
+	if (!target) return false;
+	return adminEmails.split(",").some((entry) => {
+		const candidate = entry.trim().toLowerCase();
+		return candidate.length > 0 && constantTimeEqual(candidate, target);
+	});
 }
 
 function validPassword(value: unknown): value is string {
@@ -213,10 +223,10 @@ export async function handleLogout(request: Request, env: Pick<Env, "DB">): Prom
 	return json({ ok: true }, 200, { "Set-Cookie": clearSessionCookie() });
 }
 
-export async function handleMe(request: Request, env: Pick<Env, "DB">): Promise<Response> {
+export async function handleMe(request: Request, env: Pick<Env, "DB" | "ADMIN_EMAILS">): Promise<Response> {
 	const auth = await authenticateRequest(request, env.DB);
 	if (!auth) return json({ error: "unauthorized" }, 401);
-	return json({ account: auth.account });
+	return json({ account: auth.account, admin: isAdminEmail(env.ADMIN_EMAILS, auth.account.email) });
 }
 
 export { json };

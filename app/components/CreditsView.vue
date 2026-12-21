@@ -7,7 +7,7 @@ import { useSimulatorStore } from '~/stores/simulator';
 
 const simulator = useSimulatorStore();
 const creditsStore = useCreditsStore();
-const { authRequired, account } = storeToRefs(simulator);
+const { authRequired, account, admin } = storeToRefs(simulator);
 const {
   balance,
   packs,
@@ -70,6 +70,8 @@ function formatTime(ms: number) {
         <a href="/">Marketplace</a>
         <a href="/?mine=1">My nodes</a>
         <a href="/?usage=1">Usage</a>
+        <a href="/?earnings=1">Earnings</a>
+        <a v-if="admin" href="/?admin=1">Admin</a>
       </nav>
     </header>
 

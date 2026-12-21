@@ -7,7 +7,7 @@ import { useUsageStore } from '~/stores/usage';
 
 const simulator = useSimulatorStore();
 const usageStore = useUsageStore();
-const { authRequired, account } = storeToRefs(simulator);
+const { authRequired, account, admin } = storeToRefs(simulator);
 const {
   sessions,
   nextBefore,
@@ -53,6 +53,8 @@ function formatTime(ms: number) {
         <a href="/">Marketplace</a>
         <a href="/?credits=1">Balance</a>
         <a href="/?mine=1">My nodes</a>
+        <a href="/?earnings=1">Earnings</a>
+        <a v-if="admin" href="/?admin=1">Admin</a>
       </nav>
     </header>
 

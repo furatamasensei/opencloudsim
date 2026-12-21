@@ -9,6 +9,13 @@ import {
 } from "./auth";
 import { handleCredits, handleCreditsCheckout, handleDodoWebhook } from "./credits";
 import {
+	handleAdminPayoutDecision,
+	handleAdminPayouts,
+	handleEarnings,
+	handleRequestPayout,
+	handleUpdatePayoutMethod,
+} from "./payouts";
+import {
 	handleMarketNodes,
 	handleMyNodes,
 	handleMySessions,
@@ -37,6 +44,16 @@ export default {
 		if (pathname === "/api/credits" && method === "GET") return handleCredits(request, env);
 		if (pathname === "/api/credits/checkout" && method === "POST") return handleCreditsCheckout(request, env);
 		if (pathname === "/api/webhooks/dodo" && method === "POST") return handleDodoWebhook(request, env);
+		if (pathname === "/api/earnings" && method === "GET") return handleEarnings(request, env);
+		if (pathname === "/api/earnings/method" && method === "PUT") return handleUpdatePayoutMethod(request, env);
+		if (pathname === "/api/earnings/payouts" && method === "POST") return handleRequestPayout(request, env);
+		if (pathname === "/api/admin/payouts" && method === "GET") return handleAdminPayouts(request, env);
+		if (pathname.startsWith("/api/admin/payouts/") && method === "POST") {
+			const match = /^([^/]+)\/(paid|reject)$/.exec(pathname.slice("/api/admin/payouts/".length));
+			if (match) {
+				return handleAdminPayoutDecision(request, env, match[1]!, match[2] as "paid" | "reject");
+			}
+		}
 		if (pathname.startsWith("/api/my/nodes/")) {
 			const rest = pathname.slice("/api/my/nodes/".length);
 			const isSessions = rest.endsWith("/sessions");
