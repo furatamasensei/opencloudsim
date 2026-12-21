@@ -1,0 +1,102 @@
+name: Release node
+
+on:
+  push:
+    tags:
+      - 'node-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (node-v<semver>)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-node-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish macOS node
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Build node binaries (arm64 and x64)
+        run: |
+          set -euo pipefail
+          bun run build:node
+          test -f dist/opencloudsim-darwin-arm64
+          test -f dist/opencloudsim-darwin-x64
+      - name: Build universal capture helper
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          for arch in arm64 x86_64; do
+            swiftc -O -target "${arch}-apple-macos13" native/simulator-capture.swift \
+              -o "build/opencloudsim-capture-${arch}" \
+              -framework ScreenCaptureKit \
+              -framework VideoToolbox \
+              -framework CoreMedia \
+              -framework CoreVideo \
+              -framework Foundation \
+              -framework IOSurface
+          done
+          lipo -create build/opencloudsim-capture-arm64 build/opencloudsim-capture-x86_64 \
+            -output build/opencloudsim-capture
+          lipo -info build/opencloudsim-capture
+      - name: Download idb_companion
+        run: |
+          set -euo pipefail
+          mkdir -p build/idb
+          curl -fsSL --retry 5 --retry-all-errors \
+            -o build/idb-companion.tar.gz \
+            https://github.com/facebook/idb/releases/download/v1.1.8/idb-companion.universal.tar.gz
+          tar -xzf build/idb-companion.tar.gz -C build/idb
+          mv build/idb/idb-companion.universal build/idb-companion
+      - name: Assemble release tarballs and checksums
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$RELEASE_TAG" in
+            node-v*) ;;
+            *)
+              echo "Release tag must start with node-v (got: $RELEASE_TAG)" >&2
+              exit 1
+              ;;
+          esac
+          rm -rf build/tarball dist/release
+          mkdir -p build/tarball dist/release
+          for arch in arm64 x64; do
+            stage="build/tarball/$arch"
+            mkdir -p "$stage/bin"
+            cp "dist/opencloudsim-darwin-$arch" "$stage/bin/opencloudsim"
+            cp build/opencloudsim-capture "$stage/bin/opencloudsim-capture"
+            cp -R build/idb-companion "$stage/idb-companion"
+            printf '%s\n' "$RELEASE_TAG" > "$stage/VERSION"
+            chmod 755 "$stage/bin/opencloudsim" "$stage/bin/opencloudsim-capture" "$stage/idb-companion/bin/idb_companion"
+            COPYFILE_DISABLE=1 tar -czf "dist/release/opencloudsim-darwin-$arch.tar.gz" -C "$stage" bin idb-companion VERSION
+          done
+          (cd dist/release && shasum -a 256 opencloudsim-darwin-arm64.tar.gz opencloudsim-darwin-x64.tar.gz > SHA256SUMS)
+          cat dist/release/SHA256SUMS
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            dist/release/opencloudsim-darwin-arm64.tar.gz \
+            dist/release/opencloudsim-darwin-x64.tar.gz \
+            dist/release/SHA256SUMS \
+            --title "$RELEASE_TAG" \
+            --generate-notes

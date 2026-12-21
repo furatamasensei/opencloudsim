@@ -46,6 +46,7 @@ export interface RelayClientOptions {
   heartbeatMs?: number;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
+  onAuthRejected?: () => void;
 }
 
 const systemTimers: RelayTimers = {
@@ -231,6 +232,11 @@ export class RelayClient {
       this.log(`relay disconnected${suffix}`);
     }
     this.setStatus('offline');
+    if (this.opts.onAuthRejected && (code === 401 || code === 4401)) {
+      this.stopped = true;
+      this.opts.onAuthRejected();
+      return;
+    }
     this.scheduleReconnect();
   }
 
