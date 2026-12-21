@@ -16,6 +16,7 @@ body {
 }
 
 .stage {
+  position: relative;
   min-height: 100%;
   display: grid;
   place-items: center;
@@ -98,6 +99,30 @@ body {
   to {
     transform: rotate(360deg);
   }
+}
+
+.meter-badge {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 5px 10px;
+  border: 1px solid #cfd4dc;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #3a4250;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 4px 14px -8px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.meter-badge-paused {
+  background: #fff7e6;
+  border-color: #f0c36d;
+  color: #b54708;
 }
 
 @media (max-width: 480px) {
@@ -193,7 +218,8 @@ body {
 }
 
 .market,
-.mine {
+.mine,
+.usage {
   width: min(94vw, 760px);
   margin: 0 auto;
   padding: 32px 20px 48px;
@@ -204,9 +230,16 @@ body {
 
 .page-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
+}
+
+.page-links {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
 }
 
 .page-head h1 {
@@ -248,6 +281,7 @@ body {
 .market select:focus-visible,
 .mine input:focus-visible,
 .mine button:focus-visible,
+.usage button:focus-visible,
 .page-head a:focus-visible,
 .node-link:focus-visible {
   outline: 2px solid #111111;
@@ -397,6 +431,70 @@ body {
 }
 
 .session strong {
+  color: #111111;
+  font-weight: 500;
+}
+
+.usage-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.usage-section h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.usage-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.usage-card {
+  gap: 10px;
+}
+
+.usage-card h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.usage-totals {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.usage-total-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: #3a4250;
+}
+
+.usage-total-row dt {
+  color: #111111;
+  font-weight: 500;
+}
+
+.usage-total-row dd {
+  margin: 0;
+}
+
+.usage-session {
+  gap: 2px;
+  font-size: 13px;
+  color: #3a4250;
+}
+
+.usage-session .node-name {
+  color: #111111;
+}
+
+.usage-session strong {
   color: #111111;
   font-weight: 500;
 }
