@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SimulatorManager } from '../server/utils/simulator-manager';
+import { BuildManager } from './builds';
 
 export type RelayStatus = 'connecting' | 'online' | 'offline';
 export type RelayEvent =
@@ -35,6 +36,13 @@ export interface RelayTimers {
   clearInterval(handle: unknown): void;
 }
 
+export interface RelayBuilds {
+  handleMessage(message: Record<string, unknown>): boolean | void;
+  handleBinary?(data: Uint8Array): void;
+  handleRenterDisconnected?(): void | Promise<void>;
+  dispose?(): void | Promise<void>;
+}
+
 export interface RelayClientOptions {
   url: string;
   token: string;
@@ -47,6 +55,8 @@ export interface RelayClientOptions {
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
   onAuthRejected?: () => void;
+  builds?: RelayBuilds | null;
+  binPath?: string;
 }
 
 const systemTimers: RelayTimers = {
@@ -58,6 +68,13 @@ const systemTimers: RelayTimers = {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function toBytes(data: unknown): Uint8Array | null {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return null;
 }
 
 export function writeRelayEvent(
@@ -92,6 +109,7 @@ export class RelayClient {
   private readonly manager: RelayManager;
   private readonly Socket: RelayWebSocketCtor;
   private readonly emit: RelayEmit;
+  private readonly builds: RelayBuilds | null;
   private readonly timers: RelayTimers;
   private readonly heartbeatMs: number;
   private readonly baseBackoffMs: number;
@@ -116,6 +134,14 @@ export class RelayClient {
     this.manager = opts.manager;
     this.Socket = opts.WebSocket ?? (globalThis.WebSocket as unknown as RelayWebSocketCtor);
     this.emit = opts.emit ?? ((event) => writeRelayEvent(event));
+    this.builds =
+      opts.builds === undefined
+        ? new BuildManager({
+            send: (message) => this.sendBuildMessage(message),
+            deviceUdid: () => this.manager.snapshot().device?.udid ?? null,
+            ...(opts.binPath ? { binPath: opts.binPath } : {}),
+          })
+        : opts.builds;
     this.timers = opts.timers ?? systemTimers;
     this.heartbeatMs = opts.heartbeatMs ?? 5000;
     this.baseBackoffMs = opts.reconnectBaseMs ?? 1000;
@@ -150,6 +176,7 @@ export class RelayClient {
 
     const ws = this.ws;
     if (!ws) {
+      await this.disposeBuilds();
       this.setStatus('offline');
       return;
     }
@@ -170,6 +197,7 @@ export class RelayClient {
     this.timers.clearTimeout(timeout);
     if (this.ws === ws) this.handleDisconnect(ws);
     else this.resolveCloseWaiters();
+    await this.disposeBuilds();
     this.setStatus('offline');
   }
 
@@ -204,7 +232,12 @@ export class RelayClient {
     };
     ws.onmessage = (event) => {
       if (this.stopped || this.ws !== ws || !this.open) return;
-      if (typeof event.data === 'string') this.handleMessage(event.data);
+      if (typeof event.data === 'string') {
+        this.handleMessage(event.data);
+      } else {
+        const bytes = toBytes(event.data);
+        if (bytes) this.builds?.handleBinary?.(bytes);
+      }
     };
     ws.onerror = () => {
       if (this.ws === ws) this.log('relay connection error');
@@ -289,6 +322,15 @@ export class RelayClient {
       this.manager.input(message.event, message.cid);
     } else if (message.type === 'video-fps' && typeof message.fps === 'number' && Number.isFinite(message.fps)) {
       this.manager.setVideoFps(message.fps);
+    } else if (
+      message.type === 'build-schemes' ||
+      message.type === 'build-start' ||
+      message.type === 'build-cancel' ||
+      message.type === 'build-cleanup' ||
+      message.type === 'upload-begin' ||
+      message.type === 'upload-end'
+    ) {
+      this.builds?.handleMessage(message);
     }
   }
 
@@ -303,6 +345,7 @@ export class RelayClient {
     }
     this.renterConnected = false;
     this.releaseSubscription();
+    this.notifyBuildsDisconnected();
   }
 
   private forward(message: unknown): void {
@@ -331,6 +374,24 @@ export class RelayClient {
     if (!this.renterConnected) return;
     this.renterConnected = false;
     this.emit({ event: 'renter', connected: false });
+    this.notifyBuildsDisconnected();
+  }
+
+  private notifyBuildsDisconnected(): void {
+    if (!this.builds?.handleRenterDisconnected) return;
+    void Promise.resolve(this.builds.handleRenterDisconnected()).catch(() => {});
+  }
+
+  private async disposeBuilds(): Promise<void> {
+    try {
+      await this.builds?.dispose?.();
+    } catch {}
+  }
+
+  private sendBuildMessage(message: Record<string, unknown>): void {
+    const ws = this.ws;
+    if (!ws || !this.open) return;
+    this.sendJson(ws, message);
   }
 
   private sendJson(ws: RelaySocket, value: unknown): boolean {

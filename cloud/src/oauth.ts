@@ -10,6 +10,7 @@ import {
 	validPassword,
 	verifyPassword,
 } from "./auth";
+import { encryptToken } from "./github";
 
 export type OAuthProvider = "google" | "github";
 
@@ -43,8 +44,14 @@ interface ProviderIdentity {
 	login: string | null;
 }
 
+interface ProviderTokens {
+	accessToken: string;
+	refreshToken: string | null;
+	expiresAt: number | null;
+}
+
 type ProviderIdentityResult =
-	| { identity: ProviderIdentity }
+	| { identity: ProviderIdentity; tokens?: ProviderTokens }
 	| { error: "no_verified_email" | "provider_error" };
 
 type OAuthFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -380,8 +387,20 @@ async function fetchGitHubIdentity(
 			}
 		}
 		if (!email) return { error: "no_verified_email" };
+		const refreshToken =
+			isRecord(tokenBody) &&
+			typeof tokenBody.refresh_token === "string" &&
+			tokenBody.refresh_token.length > 0
+				? tokenBody.refresh_token
+				: null;
+		const rawExpiresIn = isRecord(tokenBody) ? tokenBody.expires_in : undefined;
+		const expiresAt =
+			typeof rawExpiresIn === "number" && Number.isFinite(rawExpiresIn) && rawExpiresIn > 0
+				? Date.now() + Math.floor(rawExpiresIn * 1000)
+				: null;
 		return {
 			identity: { provider: "github", providerUserId: rawId, email, login },
+			tokens: { accessToken, refreshToken, expiresAt },
 		};
 	} catch {
 		return { error: "provider_error" };
@@ -450,6 +469,24 @@ async function loginOrLinkIdentity(
 		return owner ?? null;
 	}
 	return accountId;
+}
+
+async function storeGitHubTokens(
+	env: Env,
+	accountId: string,
+	tokens: ProviderTokens,
+): Promise<void> {
+	const secret = env.TOKEN_ENC_KEY ?? "";
+	if (!secret) return;
+	const accessTokenEnc = await encryptToken(tokens.accessToken, secret);
+	const refreshTokenEnc = tokens.refreshToken
+		? await encryptToken(tokens.refreshToken, secret)
+		: null;
+	await env.DB.prepare(
+		"UPDATE identities SET access_token_enc = ?, refresh_token_enc = ?, token_expires_at = ? WHERE account_id = ? AND provider = 'github'",
+	)
+		.bind(accessTokenEnc, refreshTokenEnc, tokens.expiresAt, accountId)
+		.run();
 }
 
 export async function handleOAuthProviders(_request: Request, env: Env): Promise<Response> {
@@ -580,11 +617,17 @@ export async function handleOAuthCallback(
 				if (!owner || owner !== targetAccountId) return errorNavigation("already_linked");
 			}
 		}
+		if (identity.provider === "github" && result.tokens) {
+			await storeGitHubTokens(env, targetAccountId, result.tokens);
+		}
 		return navigationResponse(safeReturnPath(state.r), [stateCookie("", 0)]);
 	}
 
 	const accountId = await loginOrLinkIdentity(env.DB, identity);
 	if (!accountId) return errorNavigation("already_linked");
+	if (identity.provider === "github" && result.tokens) {
+		await storeGitHubTokens(env, accountId, result.tokens);
+	}
 	const token = await createAuthToken(env.DB, accountId);
 	return navigationResponse(safeReturnPath(state.r), [
 		sessionCookie(token),
