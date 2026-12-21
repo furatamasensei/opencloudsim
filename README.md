@@ -108,19 +108,44 @@ Keep sessions short and for developing/testing this repo: GitHub-hosted runners 
 
 - This was built on Windows, which has no `xcrun simctl`; the simctl wrapper, manager and frame loop are covered by tests with a stubbed runner, but have not yet run against a real Mac or real Simulator.
 - `idb` coordinate units (pixels passed from screenshot dimensions) are unverified on a real Mac.
-- No auth, multi-device pool, or video transport (screenshot polling at 150 ms; each idb input spawns the Python CLI).
 
-## Node GUI (Flutter, mocked)
+## Cloud relay (Cloudflare Worker)
 
-`gui/` is a Flutter desktop app for running a node from a window: an 800x800 window with a Start/Stop button and a
-log panel. Node output is mocked for now (one sample line per second); wiring it to the real node and packaging it into
-the dmg come next.
+`cloud/` is the central server: accounts (email + password), the node registry and one `NodeRelay` Durable Object
+per node that relays video and input between the host's node and one developer. Nodes dial out, so hosts need no
+port forwarding. It runs on the Workers Free plan.
+
+```bash
+cd cloud
+bun install
+bunx vitest run                      # Worker + Durable Object tests
+cf d1 create --name opencloudsim     # once; then apply the schema:
+cf d1 migrations apply <database-id>
+(cd .. && bun run generate)          # web client, served as the Worker's static assets
+cf deploy
+```
+
+HTTP: `POST /api/auth/signup|login|logout`, `GET /api/me`, `GET /api/my/nodes`, `GET /api/nodes/:id`.
+Sockets: `/relay/node?nodeId=<id>` (Bearer host token) and `/relay/dev/<nodeId>` (`ocs_session` cookie).
+Protocol details: `specs/002-node-relay/contracts/`.
+
+### Host quickstart
+
+The GUI (`gui/`) signs in, stores the token in the OS keychain and runs the node in relay mode:
 
 ```bash
 cd gui
 flutter test
-flutter run -d windows   # or -d macos
+flutter run -d macos --dart-define=OCS_SERVER=https://<your-worker-host> --dart-define=OCS_NODE_BIN=/path/to/opencloudsim-node
 ```
+
+Headless equivalent: `OCS_TOKEN=<host token> ./opencloudsim-node --relay wss://<your-worker-host>`.
+The node prints JSON lines (`log`, `status`, `renter`) and stops cleanly on `stop` from stdin.
+
+### Developer quickstart
+
+Open `https://<your-worker-host>/?node=<nodeId>`, sign in, and the page connects through the relay.
+One developer per node: a second one gets "busy" (4409); an offline node gives 4404.
 
 ## Headless CLI node (local Mac)
 

@@ -42,9 +42,9 @@
 
 ## Phase 6: Polish
 
-- [ ] T019 Fetch live Workers/DO/D1 pricing and measure one real session to compute relay cost per rented hour (research: Cost check)
-- [ ] T020 Measure SC-002 (relay RTT overhead) with the existing `[ocs:net] rtt` and ack logs against the direct path
-- [ ] T021 README: cloud setup, deploy with cf, host and developer quickstart
+- [x] T019 Fetch live Workers/DO/D1 pricing and measure one real session to compute relay cost per rented hour (research: Cost check)
+- [ ] T020 Measure SC-002 (relay RTT overhead) with the existing `[ocs:net] rtt` and ack logs against the direct path. Synthetic relay result (2026-12-21): developer<->relay ping p50 28 ms, input round trip developer->relay->node->relay->developer p50 59 ms / p95 67 ms. Direct-path comparison on a real Mac still open (no Mac reachable)
+- [x] T021 README: cloud setup, deploy with cf, host and developer quickstart
 - [x] T022 Run affected tests once: `cloud` vitest, `bun test tests/node-relay.test.ts`, `flutter test`, typecheck, `flutter analyze`
 
 ## Dependencies

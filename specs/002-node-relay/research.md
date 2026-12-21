@@ -25,3 +25,11 @@
 
 ## Cost check
 - Decision: before launch, fetch live Workers/DO/D1 pricing and measure one real session (video bytes, message count, DO duration) to compute cost per rented hour, per the paid-API rule; relay pricing must fit inside the 60% platform share.
+- Measured 2026-12-21, synthetic 120 s session against the deployed Worker (fake node + developer on one PC in Indonesia,
+  30 fps x 25 KB frames = top of the real HD stream, input every 500 ms, ping every 1 s): 3,708 node->relay and 358
+  developer->relay messages, 3,445/3,444 frames delivered (no loss), 86 MB relayed.
+- Per rented hour: ~122k incoming WS messages = ~6.1k billed DO requests (20:1), DO awake ~450 GB-s (128 MB x 3600 s),
+  ~720 D1 heartbeat writes. Paid-plan cost after included usage: ~$0.0009 requests + ~$0.0056 duration + ~$0.0007 D1
+  = ~$0.007 per rented hour; Worker egress is not billed.
+- Free plan ceiling: DO requests (100k/day) allow ~16 rented hours per day account-wide; D1 writes (100k/day) allow
+  ~138 node-online hours per day from heartbeats alone. Upgrade to Workers Paid before ~16 rented hours/day.
