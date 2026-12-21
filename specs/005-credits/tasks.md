@@ -13,4 +13,4 @@
 - [x] T008 Tests first for the credits store and the 4402 handling
 
 ## Phase 3: Parent
-- [ ] T009 Run tests, typecheck; apply migration; Dodo test-mode products + webhook; deploy; live test-card check; README
+- [x] T009 Run tests, typecheck; apply migration; Dodo test-mode products + webhook; deploy; live test-card check; README
