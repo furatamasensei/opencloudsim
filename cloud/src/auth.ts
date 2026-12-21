@@ -149,7 +149,7 @@ function json(data: unknown, status = 200, headers: HeadersInit = {}): Response 
 	});
 }
 
-async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+export async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
 	try {
 		const body = (await request.json()) as unknown;
 		if (!body || typeof body !== "object" || Array.isArray(body)) return null;
@@ -177,7 +177,7 @@ export function isAdminEmail(adminEmails: string | undefined, email: string): bo
 	});
 }
 
-function validPassword(value: unknown): value is string {
+export function validPassword(value: unknown): value is string {
 	return typeof value === "string" && value.length >= 8 && value.length <= 200;
 }
 
@@ -208,7 +208,7 @@ export async function handleLogin(request: Request, env: Pick<Env, "DB">): Promi
 	const row = await env.DB.prepare("SELECT id, email, password_hash, password_salt FROM accounts WHERE email = ?")
 		.bind(email)
 		.first<{ id: string; email: string; password_hash: string; password_salt: string }>();
-	if (!row) return json({ error: "invalid email or password" }, 401);
+	if (!row || row.password_hash.length === 0) return json({ error: "invalid email or password" }, 401);
 	const ok = await verifyPassword(password, row.password_salt, row.password_hash);
 	if (!ok) return json({ error: "invalid email or password" }, 401);
 	const token = await createAuthToken(env.DB, row.id);

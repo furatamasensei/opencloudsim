@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 
-type View = 'session' | 'mine' | 'usage' | 'credits' | 'market' | 'earnings' | 'admin';
+type View = 'session' | 'mine' | 'usage' | 'credits' | 'market' | 'earnings' | 'admin' | 'account';
 
 const view = ref<View | null>(null);
 
@@ -17,9 +17,11 @@ onMounted(() => {
           ? 'credits'
           : params.get('earnings') === '1'
             ? 'earnings'
-            : params.get('admin') === '1'
-              ? 'admin'
-              : 'market';
+            : params.get('account') === '1'
+              ? 'account'
+              : params.get('admin') === '1'
+                ? 'admin'
+                : 'market';
 });
 </script>
 
@@ -29,6 +31,7 @@ onMounted(() => {
   <UsageView v-else-if="view === 'usage'" />
   <CreditsView v-else-if="view === 'credits'" />
   <EarningsView v-else-if="view === 'earnings'" />
+  <AccountView v-else-if="view === 'account'" />
   <AdminPayouts v-else-if="view === 'admin'" />
   <MarketList v-else-if="view === 'market'" />
 </template>
