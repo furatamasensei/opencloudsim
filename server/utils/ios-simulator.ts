@@ -36,22 +36,8 @@ export interface ExecResult {
 
 export type ExecFn = (cmd: string[], timeoutMs?: number) => Promise<ExecResult>;
 
-export type SimInput =
-  | { type: 'button'; button: 'home' }
-  | { type: 'touch'; action: 'tap'; x: number; y: number }
-  | { type: 'touch'; action: 'down'; x: number; y: number }
-  | { type: 'touch'; action: 'move'; x: number; y: number }
-  | { type: 'touch'; action: 'up'; x: number; y: number }
-  | {
-      type: 'touch';
-      action: 'swipe';
-      x: number;
-      y: number;
-      x2: number;
-      y2: number;
-      durationMs: number;
-    }
-  | { type: 'text'; text: string };
+// Single source of truth shared with the cloud relay.
+import type { SimInput } from './sim-input';
 
 export function exec(cmd: string[], timeoutMs = 30_000): Promise<ExecResult> {
   return new Promise((resolve) => {

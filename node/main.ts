@@ -1,11 +1,73 @@
 #!/usr/bin/env bun
 // Headless CLI device node: boots the local native iOS Simulator, logs to the terminal, and
 // exposes the device API + WebSocket stream for remote browser clients (no UI is served here).
-import { getSimulatorManager } from '../server/utils/simulator-manager';
+import { getSimulatorManager, SimulatorManager } from '../server/utils/simulator-manager';
+import { loadOrCreateNodeId, RelayClient, writeRelayEvent, type RelayEvent } from './relay';
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(name);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function runRelayMode(url: string): Promise<number> {
+  const emit = (event: RelayEvent) => writeRelayEvent(event);
+  if (!url || url.startsWith('--')) {
+    emit({ event: 'log', line: 'Missing relay URL (usage: --relay <wss url>)' });
+    return 1;
+  }
+  const token = process.env.OCS_TOKEN?.trim();
+  if (!token) {
+    emit({ event: 'log', line: 'OCS_TOKEN is required for --relay mode' });
+    return 1;
+  }
+  let nodeId: string;
+  try {
+    nodeId = await loadOrCreateNodeId();
+  } catch (error) {
+    emit({ event: 'log', line: `Failed to load node id: ${errorMessage(error)}` });
+    return 1;
+  }
+  const manager = new SimulatorManager({ log: (line) => emit({ event: 'log', line }) });
+  const client = new RelayClient({ url, token, nodeId, manager, emit });
+  return await new Promise<number>((resolve) => {
+    let stopping = false;
+    const shutdown = async () => {
+      if (stopping) return;
+      stopping = true;
+      await client.stop().catch(() => {});
+      await manager.dispose().catch(() => {});
+      resolve(0);
+    };
+    process.on('SIGTERM', () => {
+      void shutdown();
+    });
+    let buffered = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk: string) => {
+      buffered += chunk;
+      let newline = buffered.indexOf('\n');
+      while (newline >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (line === 'stop') {
+          void shutdown();
+          return;
+        }
+        newline = buffered.indexOf('\n');
+      }
+    });
+    process.stdin.resume();
+    client.start();
+  });
+}
+
+const relayIndex = process.argv.indexOf('--relay');
+if (relayIndex >= 0) {
+  process.exit(await runRelayMode(process.argv[relayIndex + 1] ?? ''));
 }
 
 const port = Number(arg('--port', process.env.PORT ?? '3000'));
