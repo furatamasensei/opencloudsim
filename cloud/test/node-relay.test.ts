@@ -372,6 +372,21 @@ describe("node relay - developer side", () => {
 		dev.ws.close();
 	});
 
+	test("developer stop frees the node at once", async () => {
+		const host = await signup();
+		const developer = await signup();
+		const nodeId = newId();
+		const node = await startNode(host.token, nodeId);
+		const dev = await acceptDev(developer.cookie, nodeId);
+		dev.ws.close(1000, "stop");
+
+		await waitFor(async () => (await nodeRow(nodeId))?.status === "online-free", 4000, "node freed");
+		const rows = await sessionRows(nodeId);
+		expect(rows[0]!.end_reason).toBe("developer_left");
+		expect(rows[0]!.ended_at).not.toBeNull();
+		node.ws.close();
+	});
+
 	test("developer close ends the session with ended_at and frees the node after the 30s alarm", async () => {
 		const host = await signup();
 		const developer = await signup();

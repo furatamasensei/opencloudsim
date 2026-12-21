@@ -34,7 +34,10 @@ class FakeSocket {
     this.sent.push(data);
   }
 
-  close() {
+  closeArgs: unknown[] = [];
+
+  close(...args: unknown[]) {
+    this.closeArgs = args;
     this.readyState = FakeSocket.CLOSED;
   }
 
@@ -341,6 +344,25 @@ describe('relay single socket', () => {
     expect(last.type).toBe('ping');
     expect(typeof last.t).toBe('number');
     expect(sockets).toHaveLength(1);
+  });
+});
+
+describe('stop session', () => {
+  test('stop closes the relay socket with the stop reason and does not reconnect', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    ws.message(runningState());
+    store.stopSession();
+    expect(ws.closeArgs).toEqual([1000, 'stop']);
+    ws.onclose?.({ code: 1000 });
+    expect(sockets).toHaveLength(1);
+  });
+
+  test('leaving the page closes without the stop reason', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    store.disconnect();
+    expect(ws.closeArgs).toEqual([]);
   });
 });
 
