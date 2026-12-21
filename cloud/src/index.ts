@@ -7,6 +7,7 @@ import {
 	handleSignup,
 	json,
 } from "./auth";
+import { handleMarketNodes, handleMyNodes, handleNodeSessions, handlePatchMyNode } from "./market";
 
 export { NodeRelay } from "./node-relay";
 
@@ -21,29 +22,16 @@ export default {
 		if (pathname === "/api/auth/logout" && method === "POST") return handleLogout(request, env);
 		if (pathname === "/api/me" && method === "GET") return handleMe(request, env);
 
-		if (pathname === "/api/my/nodes" && method === "GET") {
-			const auth = await authenticateRequest(request, env.DB);
-			if (!auth) return json({ error: "unauthorized" }, 401);
-			const result = await env.DB.prepare(
-				"SELECT id, status, device_model, ios_version, last_seen_at FROM nodes WHERE owner_id = ? ORDER BY last_seen_at DESC",
-			)
-				.bind(auth.account.id)
-				.all<{
-					id: string;
-					status: string;
-					device_model: string;
-					ios_version: string;
-					last_seen_at: number;
-				}>();
-			return json(
-				result.results.map((row) => ({
-					id: row.id,
-					status: row.status,
-					deviceModel: row.device_model,
-					iosVersion: row.ios_version,
-					lastSeenAt: row.last_seen_at,
-				})),
-			);
+		if (pathname === "/api/market/nodes" && method === "GET") return handleMarketNodes(request, env);
+		if (pathname === "/api/my/nodes" && method === "GET") return handleMyNodes(request, env);
+		if (pathname.startsWith("/api/my/nodes/")) {
+			const rest = pathname.slice("/api/my/nodes/".length);
+			const isSessions = rest.endsWith("/sessions");
+			const rawNodeId = isSessions ? rest.slice(0, -"/sessions".length) : rest;
+			if (rawNodeId && !rawNodeId.includes("/")) {
+				if (method === "PATCH" && !isSessions) return handlePatchMyNode(request, env, rawNodeId);
+				if (method === "GET" && isSessions) return handleNodeSessions(request, env, rawNodeId);
+			}
 		}
 
 		if (pathname.startsWith("/api/nodes/") && method === "GET") {

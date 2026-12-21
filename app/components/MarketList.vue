@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { storeToRefs } from 'pinia';
+import { onBeforeUnmount, onMounted } from 'vue';
+import { formatPrice, useMarketStore } from '~/stores/market';
+
+const store = useMarketStore();
+const { nodes, filters, filterModel, filterIos, nodesLoading, nodesError } = storeToRefs(store);
+
+function reload() {
+  void store.loadNodes();
+}
+
+function nodeHref(id: string) {
+  return `/?node=${encodeURIComponent(id)}`;
+}
+
+onMounted(() => {
+  void store.startPolling();
+});
+
+onBeforeUnmount(() => {
+  store.stopPolling();
+});
+</script>
+
+<template>
+  <main class="market">
+    <header class="page-head">
+      <h1>Nodes</h1>
+      <a href="/?mine=1">My nodes</a>
+    </header>
+    <div class="filters">
+      <label>
+        Device model
+        <select v-model="filterModel" @change="reload">
+          <option value="">All models</option>
+          <option v-for="model in filters.models" :key="model" :value="model">{{ model }}</option>
+        </select>
+      </label>
+      <label>
+        iOS version
+        <select v-model="filterIos" @change="reload">
+          <option value="">All versions</option>
+          <option v-for="version in filters.iosVersions" :key="version" :value="version">{{ version }}</option>
+        </select>
+      </label>
+    </div>
+    <p v-if="nodesError" class="error-text" role="alert">{{ nodesError }}</p>
+    <p v-if="nodesLoading && nodes.length === 0" class="empty">Loading nodes…</p>
+    <p v-else-if="nodes.length === 0 && !nodesError" class="empty">
+      {{ filterModel || filterIos ? 'No nodes match these filters.' : 'No nodes available right now.' }}
+    </p>
+    <ul v-if="nodes.length > 0" class="node-list">
+      <li v-for="node in nodes" :key="node.id">
+        <a v-if="node.status === 'free'" class="node-card node-link" :href="nodeHref(node.id)">
+          <span class="node-name">{{ node.name }}</span>
+          <span class="node-meta">{{ node.deviceModel }} · iOS {{ node.iosVersion }}</span>
+          <span class="node-meta">
+            <span class="status status-free">free</span>
+            · <span class="price">{{ formatPrice(node.pricePerHour) }}</span>
+          </span>
+        </a>
+        <div v-else class="node-card node-busy" aria-disabled="true">
+          <span class="node-name">{{ node.name }}</span>
+          <span class="node-meta">{{ node.deviceModel }} · iOS {{ node.iosVersion }}</span>
+          <span class="node-meta">
+            <span class="status status-busy">busy</span>
+            · <span class="price">{{ formatPrice(node.pricePerHour) }}</span>
+          </span>
+        </div>
+      </li>
+    </ul>
+  </main>
+</template>

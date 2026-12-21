@@ -232,6 +232,15 @@ describe('relay socket states', () => {
     expect(timers).toHaveLength(0);
   });
 
+  test('closes with unlisted (4410), shows node not available and does not reconnect', async () => {
+    const { store, ws } = await loadRelay();
+    ws.serverClose(4410);
+    expect(store.overlayVisible).toBe(true);
+    expect(store.spinning).toBe(false);
+    expect(store.overlayText).toMatch(/not available/i);
+    expect(timers).toHaveLength(0);
+  });
+
   test('closes with unauthorized (4401), shows sign-in and does not reconnect', async () => {
     const { store, ws } = await loadRelay();
     ws.serverClose(4401);

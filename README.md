@@ -125,7 +125,9 @@ cf d1 migrations apply <database-id>
 cf deploy
 ```
 
-HTTP: `POST /api/auth/signup|login|logout`, `GET /api/me`, `GET /api/my/nodes`, `GET /api/nodes/:id`.
+HTTP: `POST /api/auth/signup|login|logout`, `GET /api/me`, `GET /api/market/nodes?model=&ios=` (public),
+`GET|PATCH /api/my/nodes[/:id]`, `GET /api/my/nodes/:id/sessions`, `GET /api/nodes/:id`.
+Web views: `/` marketplace, `/?mine=1` host's nodes, `/?node=<id>` session. Prices: `device_prices` (micro-credits/hour, `*` = default).
 Sockets: `/relay/node?nodeId=<id>` (Bearer host token) and `/relay/dev/<nodeId>` (`ocs_session` cookie).
 Protocol details: `specs/002-node-relay/contracts/`.
 
