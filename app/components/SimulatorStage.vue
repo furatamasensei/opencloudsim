@@ -1,10 +1,24 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { formatClock, formatCredits, formatPrice } from '~/stores/market';
 import { useSimulatorStore } from '~/stores/simulator';
 
 const store = useSimulatorStore();
-const { frameSrc, hasFrame, hasVideo, overlayVisible, spinning, overlayText, aspectRatio, authRequired } = storeToRefs(store);
+const {
+  frameSrc,
+  hasFrame,
+  hasVideo,
+  overlayVisible,
+  spinning,
+  overlayText,
+  aspectRatio,
+  authRequired,
+  meter,
+  meterBillableMs,
+  meterCostCredits,
+  meterPaused,
+} = storeToRefs(store);
 
 const screenEl = ref<HTMLElement | null>(null);
 const canvasEl = ref<HTMLCanvasElement | null>(null);
@@ -30,6 +44,17 @@ const iphoneStyle = computed<Record<string, string>>(() => ({
   '--ar': String(aspectRatio.value),
   aspectRatio: String(aspectRatio.value),
 }));
+
+const meterText = computed(() => {
+  if (!meter.value) return '';
+  const parts = [
+    formatPrice(meter.value.pricePerHour),
+    formatClock(meterBillableMs.value),
+    formatCredits(meterCostCredits.value),
+  ];
+  if (meterPaused.value) parts.push('paused');
+  return parts.join(' · ');
+});
 
 function relativePoint(event: PointerEvent) {
   const rect = screenEl.value!.getBoundingClientRect();
@@ -154,6 +179,15 @@ onBeforeUnmount(() => {
 <template>
   <RelaySignIn v-if="authRequired" />
   <main v-else class="stage">
+    <div
+      v-if="meter"
+      class="meter-badge"
+      :class="{ 'meter-badge-paused': meterPaused }"
+      role="group"
+      aria-label="Session meter"
+    >
+      {{ meterText }}
+    </div>
     <div class="iphone" :style="iphoneStyle" role="application" aria-label="iOS Simulator">
       <div
         ref="screenEl"

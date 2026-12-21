@@ -40,6 +40,9 @@ interface SessionEntry {
 	endedAt: number | null;
 	durationMs: number | null;
 	endReason: string | null;
+	billableMs: number | null;
+	costCredits: number | null;
+	hostShareCredits: number | null;
 }
 
 interface SessionsResponse {
@@ -514,6 +517,9 @@ describe("GET /api/my/nodes/:id/sessions", () => {
 					endedAt: base + 5250,
 					durationMs: 250,
 					endReason: "developer_left",
+					billableMs: null,
+					costCredits: null,
+					hostShareCredits: null,
 				},
 				{
 					id: s4,
@@ -521,14 +527,20 @@ describe("GET /api/my/nodes/:id/sessions", () => {
 					endedAt: base + 4500,
 					durationMs: 500,
 					endReason: "node_offline",
+					billableMs: null,
+					costCredits: null,
+					hostShareCredits: null,
 				},
 			],
 			nextBefore: base + 4000,
 		});
 		expect(Object.keys(page1.sessions[0]!).sort()).toEqual([
+			"billableMs",
+			"costCredits",
 			"durationMs",
 			"endReason",
 			"endedAt",
+			"hostShareCredits",
 			"id",
 			"startedAt",
 		]);
@@ -547,6 +559,9 @@ describe("GET /api/my/nodes/:id/sessions", () => {
 					endedAt: null,
 					durationMs: null,
 					endReason: null,
+					billableMs: null,
+					costCredits: null,
+					hostShareCredits: null,
 				},
 				{
 					id: s2,
@@ -554,6 +569,9 @@ describe("GET /api/my/nodes/:id/sessions", () => {
 					endedAt: base + 2400,
 					durationMs: 400,
 					endReason: "host_stopped",
+					billableMs: null,
+					costCredits: null,
+					hostShareCredits: null,
 				},
 			],
 			nextBefore: base + 2000,
@@ -572,6 +590,9 @@ describe("GET /api/my/nodes/:id/sessions", () => {
 					endedAt: base + 1500,
 					durationMs: 500,
 					endReason: "developer_left",
+					billableMs: null,
+					costCredits: null,
+					hostShareCredits: null,
 				},
 			],
 			nextBefore: null,

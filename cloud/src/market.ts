@@ -25,6 +25,40 @@ interface SessionRow {
 	started_at: number;
 	ended_at: number | null;
 	end_reason: string | null;
+	billable_ms: number | null;
+	cost_micro: number | null;
+	host_share_micro: number | null;
+}
+
+interface DeveloperSessionRow {
+	id: string;
+	node_id: string;
+	name: string;
+	device_model: string;
+	started_at: number;
+	ended_at: number | null;
+	billable_ms: number | null;
+	price_micro_per_hour: number | null;
+	cost_micro: number | null;
+	end_reason: string | null;
+}
+
+interface DeveloperUsageRow {
+	month_sessions: number;
+	month_billable_ms: number;
+	month_cost_micro: number;
+	all_sessions: number;
+	all_billable_ms: number;
+	all_cost_micro: number;
+}
+
+interface HostUsageRow {
+	month_sessions: number;
+	month_billable_ms: number;
+	month_earnings_micro: number;
+	all_sessions: number;
+	all_billable_ms: number;
+	all_earnings_micro: number;
 }
 
 const MARKET_NODES_SQL = `
@@ -88,11 +122,46 @@ const UPDATE_MY_NODE_SQL =
 	"UPDATE nodes SET name = COALESCE(?, name), listed = COALESCE(?, listed) WHERE id = ? AND owner_id = ?";
 
 const NODE_SESSIONS_SQL = `
-	SELECT id, started_at, ended_at, end_reason
+	SELECT id, started_at, ended_at, end_reason, billable_ms, cost_micro, host_share_micro
 	FROM node_sessions
 	WHERE node_id = ? AND (? IS NULL OR started_at < ?)
 	ORDER BY started_at DESC, id DESC
 	LIMIT ?
+`;
+
+const MY_SESSIONS_SQL = `
+	SELECT s.id, s.node_id, n.name, n.device_model, s.started_at, s.ended_at,
+		s.billable_ms, s.price_micro_per_hour, s.cost_micro, s.end_reason
+	FROM node_sessions s
+	JOIN nodes n ON n.id = s.node_id
+	WHERE s.developer_id = ? AND (? IS NULL OR s.started_at < ?)
+	ORDER BY s.started_at DESC, s.id DESC
+	LIMIT ?
+`;
+
+const DEVELOPER_USAGE_SQL = `
+	SELECT
+		COALESCE(SUM(CASE WHEN ended_at >= ? AND ended_at < ? THEN 1 ELSE 0 END), 0) AS month_sessions,
+		COALESCE(SUM(CASE WHEN ended_at >= ? AND ended_at < ? THEN billable_ms ELSE 0 END), 0) AS month_billable_ms,
+		COALESCE(SUM(CASE WHEN ended_at >= ? AND ended_at < ? THEN cost_micro ELSE 0 END), 0) AS month_cost_micro,
+		COUNT(*) AS all_sessions,
+		COALESCE(SUM(billable_ms), 0) AS all_billable_ms,
+		COALESCE(SUM(cost_micro), 0) AS all_cost_micro
+	FROM node_sessions
+	WHERE developer_id = ? AND ended_at IS NOT NULL AND cost_micro IS NOT NULL
+`;
+
+const HOST_USAGE_SQL = `
+	SELECT
+		COALESCE(SUM(CASE WHEN s.ended_at >= ? AND s.ended_at < ? THEN 1 ELSE 0 END), 0) AS month_sessions,
+		COALESCE(SUM(CASE WHEN s.ended_at >= ? AND s.ended_at < ? THEN s.billable_ms ELSE 0 END), 0) AS month_billable_ms,
+		COALESCE(SUM(CASE WHEN s.ended_at >= ? AND s.ended_at < ? THEN s.host_share_micro ELSE 0 END), 0) AS month_earnings_micro,
+		COUNT(*) AS all_sessions,
+		COALESCE(SUM(s.billable_ms), 0) AS all_billable_ms,
+		COALESCE(SUM(s.host_share_micro), 0) AS all_earnings_micro
+	FROM node_sessions s
+	JOIN nodes n ON n.id = s.node_id
+	WHERE n.owner_id = ? AND s.ended_at IS NOT NULL AND s.cost_micro IS NOT NULL
 `;
 
 function decodeNodeId(raw: string): string | null {
@@ -104,6 +173,29 @@ function decodeNodeId(raw: string): string | null {
 	}
 	if (!decoded || decoded.includes("/") || decoded.length > 128) return null;
 	return decoded;
+}
+
+function parsePaging(url: URL): { limit: number; before: number | null } | { error: string } {
+	let limit = 20;
+	const limitParam = url.searchParams.get("limit");
+	if (limitParam !== null) {
+		if (!/^\d+$/.test(limitParam)) return { error: "invalid limit" };
+		const parsed = Number(limitParam);
+		if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 50) {
+			return { error: "invalid limit" };
+		}
+		limit = parsed;
+	}
+
+	let before: number | null = null;
+	const beforeParam = url.searchParams.get("before");
+	if (beforeParam !== null) {
+		if (!/^\d+$/.test(beforeParam)) return { error: "invalid before" };
+		const parsed = Number(beforeParam);
+		if (!Number.isSafeInteger(parsed)) return { error: "invalid before" };
+		before = parsed;
+	}
+	return { limit, before };
 }
 
 async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
@@ -220,33 +312,15 @@ export async function handleNodeSessions(request: Request, env: Env, rawNodeId: 
 		.first<{ id: string }>();
 	if (!owned) return json({ error: "not found" }, 404);
 
-	const url = new URL(request.url);
-	let limit = 20;
-	const limitParam = url.searchParams.get("limit");
-	if (limitParam !== null) {
-		if (!/^\d+$/.test(limitParam)) return json({ error: "invalid limit" }, 400);
-		const parsed = Number(limitParam);
-		if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 50) {
-			return json({ error: "invalid limit" }, 400);
-		}
-		limit = parsed;
-	}
-
-	let before: number | null = null;
-	const beforeParam = url.searchParams.get("before");
-	if (beforeParam !== null) {
-		if (!/^\d+$/.test(beforeParam)) return json({ error: "invalid before" }, 400);
-		const parsed = Number(beforeParam);
-		if (!Number.isSafeInteger(parsed)) return json({ error: "invalid before" }, 400);
-		before = parsed;
-	}
+	const paging = parsePaging(new URL(request.url));
+	if ("error" in paging) return json({ error: paging.error }, 400);
 
 	const result = await env.DB.prepare(NODE_SESSIONS_SQL)
-		.bind(nodeId, before, before, limit + 1)
+		.bind(nodeId, paging.before, paging.before, paging.limit + 1)
 		.all<SessionRow>();
 	const rows = result.results;
-	const hasMore = rows.length > limit;
-	const page = hasMore ? rows.slice(0, limit) : rows;
+	const hasMore = rows.length > paging.limit;
+	const page = hasMore ? rows.slice(0, paging.limit) : rows;
 
 	return json({
 		sessions: page.map((row) => ({
@@ -255,7 +329,98 @@ export async function handleNodeSessions(request: Request, env: Env, rawNodeId: 
 			endedAt: row.ended_at,
 			durationMs: row.ended_at === null ? null : row.ended_at - row.started_at,
 			endReason: row.end_reason,
+			billableMs: row.ended_at === null ? null : row.billable_ms,
+			costCredits: row.ended_at === null || row.cost_micro === null ? null : row.cost_micro / 1_000_000,
+			hostShareCredits:
+				row.ended_at === null || row.host_share_micro === null ? null : row.host_share_micro / 1_000_000,
 		})),
 		nextBefore: hasMore && page.length > 0 ? page[page.length - 1]!.started_at : null,
+	});
+}
+
+export async function handleMySessions(request: Request, env: Env): Promise<Response> {
+	const auth = await authenticateRequest(request, env.DB);
+	if (!auth) return json({ error: "unauthorized" }, 401);
+	const paging = parsePaging(new URL(request.url));
+	if ("error" in paging) return json({ error: paging.error }, 400);
+
+	const result = await env.DB.prepare(MY_SESSIONS_SQL)
+		.bind(auth.account.id, paging.before, paging.before, paging.limit + 1)
+		.all<DeveloperSessionRow>();
+	const rows = result.results;
+	const hasMore = rows.length > paging.limit;
+	const page = hasMore ? rows.slice(0, paging.limit) : rows;
+
+	return json({
+		sessions: page.map((row) => ({
+			id: row.id,
+			nodeId: row.node_id,
+			nodeName: row.name === "" ? row.device_model : row.name,
+			startedAt: row.started_at,
+			endedAt: row.ended_at,
+			billableMs: row.ended_at === null ? null : row.billable_ms,
+			pricePerHour: row.price_micro_per_hour === null ? null : row.price_micro_per_hour / 1_000_000,
+			costCredits: row.ended_at === null || row.cost_micro === null ? null : row.cost_micro / 1_000_000,
+			endReason: row.end_reason,
+		})),
+		nextBefore: hasMore && page.length > 0 ? page[page.length - 1]!.started_at : null,
+	});
+}
+
+export async function handleMyUsage(request: Request, env: Env): Promise<Response> {
+	const auth = await authenticateRequest(request, env.DB);
+	if (!auth) return json({ error: "unauthorized" }, 401);
+	const now = new Date();
+	const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+	const monthEnd = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+
+	const developer =
+		(await env.DB.prepare(DEVELOPER_USAGE_SQL)
+			.bind(monthStart, monthEnd, monthStart, monthEnd, monthStart, monthEnd, auth.account.id)
+			.first<DeveloperUsageRow>()) ?? {
+			month_sessions: 0,
+			month_billable_ms: 0,
+			month_cost_micro: 0,
+			all_sessions: 0,
+			all_billable_ms: 0,
+			all_cost_micro: 0,
+		};
+	const host =
+		(await env.DB.prepare(HOST_USAGE_SQL)
+			.bind(monthStart, monthEnd, monthStart, monthEnd, monthStart, monthEnd, auth.account.id)
+			.first<HostUsageRow>()) ?? {
+			month_sessions: 0,
+			month_billable_ms: 0,
+			month_earnings_micro: 0,
+			all_sessions: 0,
+			all_billable_ms: 0,
+			all_earnings_micro: 0,
+		};
+
+	return json({
+		developer: {
+			month: {
+				sessions: developer.month_sessions,
+				billableMs: developer.month_billable_ms,
+				costCredits: developer.month_cost_micro / 1_000_000,
+			},
+			allTime: {
+				sessions: developer.all_sessions,
+				billableMs: developer.all_billable_ms,
+				costCredits: developer.all_cost_micro / 1_000_000,
+			},
+		},
+		host: {
+			month: {
+				sessions: host.month_sessions,
+				billableMs: host.month_billable_ms,
+				earningsCredits: host.month_earnings_micro / 1_000_000,
+			},
+			allTime: {
+				sessions: host.all_sessions,
+				billableMs: host.all_billable_ms,
+				earningsCredits: host.all_earnings_micro / 1_000_000,
+			},
+		},
 	});
 }

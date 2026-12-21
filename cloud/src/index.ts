@@ -7,7 +7,14 @@ import {
 	handleSignup,
 	json,
 } from "./auth";
-import { handleMarketNodes, handleMyNodes, handleNodeSessions, handlePatchMyNode } from "./market";
+import {
+	handleMarketNodes,
+	handleMyNodes,
+	handleMySessions,
+	handleMyUsage,
+	handleNodeSessions,
+	handlePatchMyNode,
+} from "./market";
 
 export { NodeRelay } from "./node-relay";
 
@@ -24,6 +31,8 @@ export default {
 
 		if (pathname === "/api/market/nodes" && method === "GET") return handleMarketNodes(request, env);
 		if (pathname === "/api/my/nodes" && method === "GET") return handleMyNodes(request, env);
+		if (pathname === "/api/my/sessions" && method === "GET") return handleMySessions(request, env);
+		if (pathname === "/api/my/usage" && method === "GET") return handleMyUsage(request, env);
 		if (pathname.startsWith("/api/my/nodes/")) {
 			const rest = pathname.slice("/api/my/nodes/".length);
 			const isSessions = rest.endsWith("/sessions");

@@ -1,7 +1,7 @@
 // @ts-nocheck -- run by bun test; the Nuxt app tsconfig does not load Bun test types.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createPinia, setActivePinia } from 'pinia';
-import { formatDuration, formatPrice, useMarketStore } from '../stores/market';
+import { formatClock, formatCredits, formatDuration, formatPrice, useMarketStore } from '../stores/market';
 
 const realFetch = globalThis.fetch;
 const realSetInterval = globalThis.setInterval;
@@ -143,6 +143,13 @@ describe('marketplace list', () => {
   test('formats prices as credits per hour', () => {
     expect(formatPrice(0.5)).toBe('0.50 credits/hr');
     expect(formatPrice(1.25)).toBe('1.25 credits/hr');
+  });
+
+  test('formats credits and billable clock times', () => {
+    expect(formatCredits(0.1047)).toBe('0.1047 credits');
+    expect(formatClock(0)).toBe('00:00:00');
+    expect(formatClock(754_000)).toBe('00:12:34');
+    expect(formatClock(3_661_000)).toBe('01:01:01');
   });
 });
 
