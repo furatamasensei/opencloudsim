@@ -7,7 +7,7 @@
 `node/main.ts` becomes a CLI with subcommands (`login`, `logout`, `start`, `stop`, `run`, `status`, `uninstall`), compiled
 with `bun build --compile` into one binary per arch. A release workflow on a macOS runner builds the binaries, the
 universal native capture helper, bundles idb_companion, and publishes tarballs + `SHA256SUMS` to GitHub Releases on tag
-`node-v*`. `public/install.sh` (served by the Worker at `/install.sh`) checks prerequisites, downloads and verifies the
+`node-v*`. `public/install.sh` (served by the Worker at `/install.sh`) installs missing prerequisites (no Xcode → `xcodes install --latest --experimental-unxip` into `/Applications` after an Apple ID prompt on the TTY, `sudo xcodebuild -license accept` and `xcodebuild -runFirstLaunch`, `xcode-select -s` only through `DEVELOPER_DIR` for our processes; no iOS runtime → `xcodebuild -downloadPlatform iOS`), downloads and verifies the
 tarball, installs into `~/.opencloudsim`, creates a private Python venv with fb-idb, adapts the Xcode layout if
 SimulatorKit moved (symlink mirror under `~/.opencloudsim/xcode`, the fix proven on the Mac Studio), links
 `~/.local/bin/opencloudsim`, then runs `opencloudsim login` and `opencloudsim start` reading from `/dev/tty`.

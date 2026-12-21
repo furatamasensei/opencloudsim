@@ -19,7 +19,7 @@ Sign-in expiry exits 0 so launchd does not loop.
 
 ## Installer `curl -fsSL https://opencloudsim.pratamatama1024.workers.dev/install.sh | sh`
 Env overrides: `OCS_VERSION` (tag, default latest), `OCS_TARBALL` (local file, for testing), `OCS_SERVER`.
-Order: macOS check → `xcode-select -p` + `xcrun simctl list runtimes` has iOS → arch → download tarball + SHA256SUMS
+Order: macOS check → Xcode: find `/Applications/Xcode*.app` (or `xcode-select -p` when it is a full Xcode); none → free-space check (≥ 45 GB) → download `xcodes` release binary + checksum → `xcodes install --latest --experimental-unxip` (Apple ID + 2FA on `/dev/tty`) → `sudo xcodebuild -license accept` → `xcodebuild -runFirstLaunch` → iOS runtime: none in `xcrun simctl list runtimes` → `xcodebuild -downloadPlatform iOS` → ensure an iPhone device exists (`simctl create` from the newest iPhone type when none) → arch → download tarball + SHA256SUMS
 → verify → extract to temp → move into `~/.opencloudsim` (keeping credentials/node id) → venv + `pip install fb-idb`
 → Xcode mirror if `$DEVELOPER_DIR/Library/PrivateFrameworks/SimulatorKit.framework` missing and
 `../SharedFrameworks/SimulatorKit.framework` exists → symlink → if not signed in: `opencloudsim login < /dev/tty` →
