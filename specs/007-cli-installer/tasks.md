@@ -7,7 +7,7 @@
 - [ ] T004 `package.json` script `build:node` producing both arch binaries
 
 ## Phase 2: Installer and release (agent: installer)
-- [ ] T005 [US1] `public/install.sh` per contract (POSIX sh, idempotent, checksum, Xcode mirror, venv, /dev/tty login)
+- [ ] T005 [US1] `public/install.sh` per contract (POSIX sh, idempotent, checksum, installs Xcode via xcodes / iOS runtime / iPhone device when missing, Xcode mirror, venv, /dev/tty login)
 - [ ] T006 `.github/workflows/release-node.yml` on tag `node-v*` (macOS runner: bun compile both arches, universal helper via lipo, idb_companion, tarballs, SHA256SUMS, release)
 - [ ] T007 README host quickstart = the one command; document commands
 

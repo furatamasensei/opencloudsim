@@ -15,24 +15,27 @@
 - Q: App or CLI? → A: CLI installed with one `curl … | sh` command (no signing or notarization needed: files fetched by curl are not quarantined).
 - Q: Video path? → A: the native framebuffer helper (PR #8): headless, no Screen Recording permission.
 - Q: How many simulators? → A: exactly one per host, booted once and reused across restarts.
+- Q: Missing Xcode or iOS runtime? → A: the installer installs them, not just checks. Xcode is downloaded in the terminal with the host's Apple ID (Apple requires one), the iOS runtime and first-launch components follow automatically.
 - Q: What does "done" mean? → A: after the install command and one sign-in, the node runs now and at every login, with no further steps.
 
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Install and go (Priority: P1)
 
-A Mac owner with Xcode pastes one command into Terminal, signs in with their OpenCloudSim email and password when asked, and their Mac appears online in the marketplace.
+A Mac owner pastes one command into Terminal, signs in with their OpenCloudSim email and password when asked, and their Mac appears online in the marketplace.
 
 **Why this priority**: This is the whole stage: hosting must take one command.
 
-**Independent Test**: On a Mac with Xcode and nothing else installed, run the install command, sign in, and see the node online in "My nodes" within 2 minutes, streaming smoothly to a developer.
+**Independent Test**: On a clean Mac (with or without Xcode), run the install command, sign in, and see the node online in "My nodes" within 2 minutes, streaming smoothly to a developer.
 
 **Acceptance Scenarios**:
 
 1. **Given** a Mac with Xcode and an iOS runtime, **When** the host runs the install command and signs in, **Then** the node comes online without any other step.
 2. **Given** the Mac restarts and the host logs in, **Then** the node comes back online by itself.
-3. **Given** a Mac without Xcode or without an iOS runtime, **Then** the installer stops before changing anything and says exactly what to install.
-4. **Given** a wrong password, **Then** the host is asked again (up to 3 times) and nothing is left half-installed.
+3. **Given** a Mac without Xcode, **Then** the installer downloads and installs it (asking for the Apple ID Apple requires, and the Mac password once to accept the Xcode license), then continues.
+4. **Given** Xcode without an iOS runtime, **Then** the installer downloads the latest iOS runtime and continues.
+5. **Given** an Apple ID sign-in or download fails, **Then** the installer stops with the reason and the same command resumes where it left off.
+6. **Given** a wrong OpenCloudSim password, **Then** the host is asked again (up to 3 times) and nothing is left half-installed.
 
 ---
 
@@ -53,6 +56,7 @@ The host can see whether the node is running, stop and start it, sign out, updat
 
 ### Edge Cases
 
+- Not enough disk space for Xcode (~40 GB with a runtime): stop before downloading, with the space needed.
 - No network during install: stop with the reason, nothing installed.
 - A download is corrupted: checksum mismatch stops the install.
 - Intel and Apple silicon Macs are both supported.
@@ -64,8 +68,8 @@ The host can see whether the node is running, stop and start it, sign out, updat
 
 ### Functional Requirements
 
-- **FR-001**: One command MUST install everything the node needs, without administrator rights, Homebrew, or system permission prompts.
-- **FR-002**: The installer MUST check for macOS, Xcode and an iOS runtime first and stop with a precise reason if any is missing.
+- **FR-001**: One command MUST install everything the node needs, without Homebrew or system permission prompts; administrator rights only for Xcode's license step.
+- **FR-002**: The installer MUST install whatever is missing: Xcode, its license acceptance and first-launch components, and an iOS runtime; it stops with a precise reason only when it cannot (unsupported macOS, no disk space, Apple ID refused).
 - **FR-003**: Downloads MUST be verified against published checksums.
 - **FR-004**: The installer MUST ask for sign-in once and keep the credential readable only by the host's account.
 - **FR-005**: The node MUST start right after install and at every login, and restart if it crashes.
@@ -84,13 +88,14 @@ The host can see whether the node is running, stop and start it, sign out, updat
 
 ### Measurable Outcomes
 
-- **SC-001**: A host with Xcode goes from paste to online in under 3 minutes with one sign-in and no other input.
-- **SC-002**: 0 permission dialogs and 0 administrator prompts during install and use.
+- **SC-001**: A host with Xcode goes from paste to online in under 3 minutes with one sign-in and no other input; without Xcode, the only extra input is the Apple ID and one Mac password.
+- **SC-002**: 0 permission dialogs; at most 1 administrator prompt, and only when Xcode is installed by the installer.
 - **SC-003**: The node is back online within 1 minute of the host logging in after a restart.
 - **SC-004**: Uninstall leaves no service and no files outside the simulator device.
 
 ## Assumptions
 
-- Hosts have Xcode with an iOS runtime installed (required by Apple for any simulator).
+- Apple distributes Xcode only to signed-in Apple IDs; the installer uses the open-source `xcodes` tool (downloaded as a release binary, checksum-verified) for that download.
+- Supported macOS is the one the current Xcode requires; older macOS stops with the reason.
 - Releases are published on the project's public GitHub releases; the install script is served from the OpenCloudSim site.
 - The Flutter GUI (spec 001) stays as an optional front end; it is not part of this install.
