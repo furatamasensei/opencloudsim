@@ -259,6 +259,17 @@ describe('relay socket states', () => {
     expect(timers).toHaveLength(0);
   });
 
+  test('closes with no credits (4402), shows out of credits with a top up link and does not reconnect', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    ws.serverClose(4402);
+    expect(store.overlayVisible).toBe(true);
+    expect(store.spinning).toBe(false);
+    expect(store.overlayText).toBe('Out of credits');
+    expect(store.outOfCredits).toBe(true);
+    expect(timers).toHaveLength(0);
+  });
+
   test('shows node-offline and stays off when the node disappears', async () => {
     const { store, ws } = await loadRelay();
     ws.message(JSON.stringify({ type: 'node-offline' }));
@@ -441,6 +452,42 @@ describe('session meter', () => {
     expect(store.meterBillableMs).toBe(4_000);
     expect(store.meterCostCredits).toBeCloseTo(4_000 * 0.5 / 3_600_000, 10);
     expect(clearedIntervals).toContain(2);
+  });
+
+  test('shows time left from session.allowedMs', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    ws.message(sessionMessage({ allowedMs: 3_600_000 }));
+    expect(store.meter.allowedMs).toBe(3_600_000);
+    expect(store.meterTimeLeftMs).toBe(3_600_000);
+    now += 10_000;
+    intervals[1]!();
+    expect(store.meterTimeLeftMs).toBe(3_590_000);
+  });
+
+  test('closes the session on credits-exhausted, freezes the meter and shows out of credits', async () => {
+    const { store, ws } = await loadRelay();
+    ws.open();
+    ws.message(sessionMessage({ allowedMs: 7_200_000 }));
+    now += 5_000;
+    intervals[1]!();
+    expect(store.meterBillableMs).toBe(5_000);
+    expect(store.meterTimeLeftMs).toBe(7_195_000);
+
+    ws.message(JSON.stringify({ type: 'credits-exhausted' }));
+    expect(store.overlayVisible).toBe(true);
+    expect(store.spinning).toBe(false);
+    expect(store.overlayText).toBe('Out of credits');
+    expect(store.outOfCredits).toBe(true);
+    expect(clearedIntervals).toContain(2);
+    expect(timers).toHaveLength(0);
+
+    now += 60_000;
+    ws.serverClose(4402);
+    expect(store.overlayText).toBe('Out of credits');
+    expect(store.meterBillableMs).toBe(5_000);
+    expect(store.meterTimeLeftMs).toBe(7_195_000);
+    expect(timers).toHaveLength(0);
   });
 });
 

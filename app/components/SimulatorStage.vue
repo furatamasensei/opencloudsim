@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useCreditsStore } from '~/stores/credits';
 import { formatClock, formatCredits, formatPrice } from '~/stores/market';
 import { useSimulatorStore } from '~/stores/simulator';
 
 const store = useSimulatorStore();
+const creditsStore = useCreditsStore();
 const {
   frameSrc,
   hasFrame,
@@ -14,11 +16,15 @@ const {
   overlayText,
   aspectRatio,
   authRequired,
+  account,
   meter,
   meterBillableMs,
   meterCostCredits,
   meterPaused,
+  meterTimeLeftMs,
+  outOfCredits,
 } = storeToRefs(store);
+const { balance } = storeToRefs(creditsStore);
 
 const screenEl = ref<HTMLElement | null>(null);
 const canvasEl = ref<HTMLCanvasElement | null>(null);
@@ -53,6 +59,7 @@ const meterText = computed(() => {
     formatCredits(meterCostCredits.value),
   ];
   if (meterPaused.value) parts.push('paused');
+  if (meterTimeLeftMs.value !== null) parts.push(`${formatClock(meterTimeLeftMs.value)} left`);
   return parts.join(' · ');
 });
 
@@ -166,6 +173,14 @@ watch(canvasEl, (element) => {
   store.setCanvas(element);
 });
 
+watch(
+  account,
+  (value) => {
+    if (value) void creditsStore.load();
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   store.connect();
 });
@@ -179,14 +194,13 @@ onBeforeUnmount(() => {
 <template>
   <RelaySignIn v-if="authRequired" />
   <main v-else class="stage">
-    <div
-      v-if="meter"
-      class="meter-badge"
-      :class="{ 'meter-badge-paused': meterPaused }"
-      role="group"
-      aria-label="Session meter"
-    >
-      {{ meterText }}
+    <div v-if="meter || balance !== null" class="meter-row" role="group" aria-label="Session meter">
+      <div v-if="meter" class="meter-badge" :class="{ 'meter-badge-paused': meterPaused }">
+        {{ meterText }}
+      </div>
+      <a v-if="balance !== null" class="balance-chip" href="/?credits=1" aria-label="Credit balance">
+        {{ formatCredits(balance) }}
+      </a>
     </div>
     <div class="iphone" :style="iphoneStyle" role="application" aria-label="iOS Simulator">
       <div
@@ -209,6 +223,7 @@ onBeforeUnmount(() => {
         <div v-show="overlayVisible" class="overlay">
           <span v-show="spinning" class="spinner" />
           <span>{{ overlayText }}</span>
+          <a v-if="outOfCredits" class="overlay-link" href="/?credits=1">Top up</a>
         </div>
       </div>
     </div>

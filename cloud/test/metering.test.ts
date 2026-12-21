@@ -212,6 +212,7 @@ describe("session metering - node relay", () => {
 				pausedMs: 0,
 				paused: false,
 				now: row.started_at,
+				allowedMs: 72_000_000,
 			});
 		} finally {
 			closeSocket(dev.ws);

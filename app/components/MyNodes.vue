@@ -87,6 +87,7 @@ function showHistory(nodeId: string) {
       <h1>My nodes</h1>
       <nav class="page-links" aria-label="Account">
         <a href="/">Marketplace</a>
+        <a href="/?credits=1">Credits</a>
         <a href="/?usage=1">Usage</a>
       </nav>
     </header>
