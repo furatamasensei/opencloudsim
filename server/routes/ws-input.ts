@@ -12,6 +12,8 @@ export default defineWebSocketHandler({
     }
     const manager = getSimulatorManager();
     if (payload.type === 'input') manager.input(payload.event, payload.cid);
+    // Echo on the video-free socket: the browser's measured RTT is pure network + tunnel time.
+    else if (payload.type === 'ping') peer.send(JSON.stringify({ type: 'pong', t: (payload as { t?: unknown }).t }));
     else if (payload.type === 'video-fps' && typeof payload.fps === 'number') manager.setVideoFps(payload.fps);
   },
 });

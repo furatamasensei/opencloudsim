@@ -117,6 +117,8 @@ export class SimulatorManager {
   private videoFps: number | null = null;
   private videoStopReason = '';
   private videoBuckets: number[] = [];
+  /** Per-gesture drag stats: moves queue in the sequential idb worker, so this shows server-side backlog. */
+  private moves = { pending: 0, maxPending: 0, count: 0, maxMs: 0 };
   private readonly subscribers = new Set<SimulatorSubscriber>();
   private readonly opts: ManagerOptions;
   private readonly frameIntervalMs: number;
@@ -345,15 +347,32 @@ export class SimulatorManager {
     }
     if (!this.sim) return;
     const sim = this.sim;
+    const moves = this.moves;
+    if (quiet) {
+      moves.pending++;
+      moves.maxPending = Math.max(moves.maxPending, moves.pending);
+    }
     void sim
       .input(event)
       .then(() => {
         const ms = Date.now() - receivedAt;
-        if (quiet) return;
+        if (quiet) {
+          moves.pending--;
+          moves.count++;
+          moves.maxMs = Math.max(moves.maxMs, ms);
+          return;
+        }
+        let gesture: { count: number; maxMs: number; maxQueued: number } | undefined;
+        if (kind === 'touch:up' && moves.count > 0) {
+          gesture = { count: moves.count, maxMs: moves.maxMs, maxQueued: moves.maxPending };
+          this.log(`gesture moves ${gesture.count}, slowest ${gesture.maxMs}ms, max queued ${gesture.maxQueued}`);
+          this.moves = { pending: moves.pending, maxPending: moves.pending, count: 0, maxMs: 0 };
+        }
         this.log(`input done ${kind} in ${ms}ms`);
-        this.broadcast({ type: 'input-ack', ok: true, kind, ms, cid });
+        this.broadcast({ type: 'input-ack', ok: true, kind, ms, cid, moves: gesture });
       })
       .catch((error) => {
+        if (quiet) moves.pending--;
         const ms = Date.now() - receivedAt;
         const message = errorMessage(error);
         this.log(`input failed ${kind} in ${ms}ms: ${message}`);
