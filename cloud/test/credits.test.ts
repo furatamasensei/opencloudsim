@@ -401,7 +401,7 @@ describe("credits - Dodo webhook", () => {
 
 		const wrongSecret = await postWebhook(payload, {
 			id: "wh_wrong_secret",
-			secret: "***REMOVED***",
+			secret: `whsec_${btoa("wrong-secret")}`,
 		});
 		expect(wrongSecret.status).toBe(401);
 

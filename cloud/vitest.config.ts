@@ -1,5 +1,5 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 
@@ -19,7 +19,8 @@ export default defineConfig({
 				bindings: {
 					TEST_MIGRATIONS: await readD1Migrations(path.join(import.meta.dirname, "migrations")),
 					DODO_PAYMENTS_API_KEY: "test_api_key_placeholder",
-					DODO_PAYMENTS_WEBHOOK_KEY: "***REMOVED***",
+					// generated per run so no signing-secret-shaped literal is committed
+					DODO_PAYMENTS_WEBHOOK_KEY: `whsec_${randomBytes(24).toString("base64")}`,
 					ADMIN_EMAILS: "PayoutAdmin@Example.com",
 					GOOGLE_CLIENT_ID: "google-client-id-test",
 					GITHUB_CLIENT_ID: "github-client-id-test",
